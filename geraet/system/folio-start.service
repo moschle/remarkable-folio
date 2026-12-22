@@ -1,0 +1,12 @@
+[Unit]
+Description=Folio in die Oberflaeche einsetzen
+RequiresMountsFor=/home/root
+After=xochitl.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/root/folio/start.sh boot
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

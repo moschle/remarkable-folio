@@ -1,0 +1,879 @@
+import QtQuick
+
+FocusScope {
+    id: kal
+    required property Stil stil
+    required property Netz netz
+    property bool aktiv: false
+    signal schliessen()
+
+    readonly property bool quer: width > height
+    readonly property var monate: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+    readonly property var kurz: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+    readonly property var lang: ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+
+    property string ansicht: "woche"      // "woche" | "termin" | "neu"
+    property date montag: heuteMontag()
+    property string heute: stil.iso(new Date())
+    property var wochen: ({})             // Montag -> { o, bild }
+    property var tage: []                 // 7 x { tag, nr, heute, termine }
+    property var kalender: []
+    property int spuren: 0                // Zeilen für ganztägige Termine in dieser Woche
+    property var gestoert: []
+    property string lage: ""
+    property string satz: ""
+    property bool hat: false
+    property int selT: -1
+    property int selE: -1
+    property int offenT: 0
+    property int offenE: 0
+
+    onAktivChanged: if (aktiv) { heute = stil.iso(new Date()); zeige(true) }
+    Component.onCompleted: { baue(null); if (aktiv) zeige(true) }
+
+    function heuteMontag() {
+        const d = new Date()
+        d.setHours(0, 0, 0, 0)
+        d.setDate(d.getDate() - (d.getDay() + 6) % 7)
+        return d
+    }
+    function plus(d, n) { const e = new Date(d.getTime()); e.setDate(e.getDate() + n); return e }
+    function kw(d) {
+        const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate() + 3))
+        const j = new Date(Date.UTC(t.getUTCFullYear(), 0, 4))
+        return 1 + Math.round(((t - j) / 86400000 - 3 + (j.getUTCDay() + 6) % 7) / 7)
+    }
+    function monat() {
+        const d = plus(montag, 3)
+        return monate[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? " " + d.getFullYear() : "")
+    }
+
+    function blaettere(n) { montag = n === 0 ? heuteMontag() : plus(montag, 7 * n); selT = -1; selE = -1; zeige(false) }
+
+    function zeige(frisch) {
+        const m = stil.iso(montag)
+        const w = wochen[m]
+        hat = !!w
+        baue(w ? w.o : null)
+        if (!aktiv) return
+        if (!w) lage = "laden"
+        netz.lade("kalender?von=" + m + "&bis=" + stil.iso(plus(montag, 6)), w ? w.bild : "", function(o, b) {
+            wochen[m] = { o: o, bild: b }
+            if (m === stil.iso(montag)) { hat = true; baue(o) }
+        }, function(l, s) {
+            if (m !== stil.iso(montag)) return
+            lage = l
+            satz = s
+        })
+    }
+
+    function baue(o) {
+        const liste = []
+        const namen = o && o.kalender ? o.kalender : kalender
+        for (let i = 0; i < 7; i++) {
+            const d = plus(montag, i), t = stil.iso(d)
+            liste.push({ tag: t, nr: d.getDate(), heute: t === heute, termine: [] })
+        }
+        const alle = o && o.termine ? o.termine.slice() : []
+        alle.sort(function(a, b) {
+            if (!!a.ganz !== !!b.ganz) return a.ganz ? -1 : 1
+            return a.von < b.von ? -1 : a.von > b.von ? 1 : 0
+        })
+        const belegt = []                 // je Spur der letzte belegte Tag; ein Termin über mehrere Tage ist ein Balken
+        const ende = function(t) { return (t.bis || t.von).substr(0, 10) }
+        const ganze = alle.filter(function(t) { return t.ganz && t.von && ende(t) >= liste[0].tag && t.von.substr(0, 10) <= liste[6].tag })
+        const anfang = function(t) { const v = t.von.substr(0, 10); return v < liste[0].tag ? liste[0].tag : v }
+        ganze.sort(function(a, b) {
+            const x = anfang(a), y = anfang(b)
+            if (x !== y) return x < y ? -1 : 1
+            return ende(a) === ende(b) ? 0 : ende(a) > ende(b) ? -1 : 1
+        })
+        const spur = new Map()
+        for (const t of ganze) {
+            let s = 0
+            while (belegt[s] !== undefined && belegt[s] >= anfang(t)) s++
+            belegt[s] = ende(t)
+            spur.set(t, s)
+        }
+        spuren = belegt.length
+        for (const t of alle) {
+            if (!t.von) continue
+            const vt = t.von.substr(0, 10)
+            let bt = (t.bis || t.von).substr(0, 10)
+            const bisNull = !t.ganz && bt > vt && (t.bis || "").substr(11, 5) === "00:00"
+            for (const g of liste) {
+                if (g.tag < vt || g.tag > bt || (bisNull && g.tag === bt)) continue
+                let z = ""
+                if (!t.ganz) {
+                    const a = g.tag === vt ? t.von.substr(11, 5) : "", e = g.tag === bt && t.bis ? t.bis.substr(11, 5) : ""
+                    z = a && e ? a + "–" + e : a ? a + " –" : e ? "– " + e : ""
+                }
+                const k = namen.indexOf(t.kalender)
+                g.termine.push({ titel: trenne(t.titel || "–"), ort: t.ort || "", notiz: t.notiz || "", kalender: t.kalender || "", zeit: z, strich: k < 0 ? 0 : k % 6,
+                    ganz: !!t.ganz, spur: spur.has(t) ? spur.get(t) : 0, erster: g.tag === vt || g === liste[0],
+                    tage: liste.filter(function(x) { return x.tag >= g.tag && x.tag <= bt }).length })
+            }
+        }
+        for (const g of liste) g.termine = g.termine.filter(function(x) { return x.ganz }).sort(function(a, b) { return a.spur - b.spur })
+            .concat(g.termine.filter(function(x) { return !x.ganz }))
+        kalender = namen
+        gestoert = o && o.fehler ? o.fehler : []
+        teile(liste)
+        tage = liste
+    }
+
+    // Hochkant: jeder Tag bekommt so viel Höhe, wie er braucht; reicht der Platz nicht, wird gerecht gekürzt.
+    property var oben: [0, 0, 0, 0, 0, 0, 0]
+    property var hoch: [0, 0, 0, 0, 0, 0, 0]
+    function teile(liste) {
+        const h = feld.height, mind = 96, bedarf = [], hs = [], ys = []
+        let offen = 0
+        for (const g of liste) bedarf.push(Math.max(mind, 22 + g.termine.length * 46 + 8))
+        for (const b of bedarf) offen += b
+        if (offen <= h) {
+            const zu = Math.floor((h - offen) / 7)
+            for (const b of bedarf) hs.push(b + zu)
+        } else {
+            // Wasserfüllen: kleine Tage ganz, große teilen sich den Rest
+            const fest = [false, false, false, false, false, false, false]
+            let rest = h, n = 7, grenze = 0
+            for (let lauf = 0; lauf < 7; lauf++) {
+                grenze = Math.floor(rest / n)
+                let neu = false
+                for (let i = 0; i < 7; i++) if (!fest[i] && bedarf[i] <= grenze) { fest[i] = true; rest -= bedarf[i]; n--; neu = true }
+                if (!neu || n === 0) break
+            }
+            for (let i = 0; i < 7; i++) hs.push(fest[i] ? bedarf[i] : grenze)
+        }
+        let y = 0
+        for (const x of hs) { ys.push(y); y += x }
+        oben = ys
+        hoch = hs
+    }
+
+    // Lange Wörter bekommen weiche Trennstellen (U+00AD), damit schmale Spalten nicht mitten im Wort umbrechen.
+    // Bringt der Titel schon welche mit, bleiben sie unberührt.
+    readonly property var anlaute: ["schr", "schl", "schw", "schm", "schn", "spr", "str", "pfl", "pfr", "sch", "st", "sp", "bl", "br", "dr", "fl", "fr", "gl", "gr", "kl", "kn", "kr", "pf", "pl", "pr", "tr", "zw", "ch", "ck", "ph", "th"]
+    function trenne(t) {
+        if (t.indexOf("\u00ad") >= 0) return t
+        return t.replace(/[A-Za-zÄÖÜäöüß]{12,}/g, silben)
+    }
+    function silben(w) {
+        const k = w.toLowerCase(), n = w.length, laut = "aeiouyäöü"
+        let aus = "", von = 0, i = 1
+        while (i < n) {
+            if (laut.indexOf(k[i - 1]) < 0 || laut.indexOf(k[i]) >= 0) { i++; continue }
+            let j = i
+            while (j < n && laut.indexOf(k[j]) < 0) j++
+            if (j >= n) break
+            const g = k.substring(i, j)
+            let an = 1
+            for (const a of anlaute) if (g.length >= a.length && g.substr(g.length - a.length) === a) { an = a.length; break }
+            let schnitt = j - an
+            if (g.length >= 2 && /[tgkdnf]s$/.test(g)) schnitt = j        // Fugen-s bleibt vorn
+            if (schnitt - von >= 3 && n - schnitt >= 3) { aus += w.substring(von, schnitt) + "\u00ad"; von = schnitt }
+            i = j + 1
+        }
+        return aus + w.substring(von)
+    }
+
+    // Verteilt die Termine eines Tages; was nicht passt, wird zu "+n".
+    function passe(rep, h, luft, mehrH) {
+        const n = rep.count, hs = []
+        let summe = 0, fest = 0
+        for (let i = 0; i < n; i++) {
+            const it = rep.itemAt(i)
+            if (!it) return null
+            hs.push(it.height)
+            if (quer && it.modelData.ganz) { fest++; it.y = it.modelData.spur * 52; it.visible = true; continue }
+            summe += it.height + (i > fest ? luft : 0)
+        }
+        const start = quer && spuren ? spuren * 52 + 26 : 0
+        let k = n, y = start
+        if (start + summe > h) {
+            k = fest
+            while (k < n && y + hs[k] + luft + mehrH <= h) { y += hs[k] + luft; k++ }
+        }
+        y = start
+        for (let i = fest; i < n; i++) {
+            const it = rep.itemAt(i)
+            it.visible = i < k
+            if (i < k) { it.y = y; y += hs[i] + luft }
+        }
+        return { passt: k, y: y }
+    }
+
+    function wahl(schritt) {
+        // alle wählbaren Stellen der Woche der Reihe nach
+        const st = []
+        for (let t = 0; t < 7; t++) {
+            const z = zellen.itemAt(t)
+            if (!z) continue
+            const n = z.passt + (z.mehr > 0 ? 1 : 0)
+            for (let e = 0; e < n; e++) st.push([t, e])
+        }
+        if (!st.length) return
+        let i = -1
+        for (let j = 0; j < st.length; j++) if (st[j][0] === selT && st[j][1] === selE) i = j
+        if (i < 0) {
+            i = 0
+            for (let j = 0; j < st.length; j++) if (tage[st[j][0]].tag >= heute) { i = j; break }
+            if (schritt < 0) i = Math.max(0, i - 1)
+        } else i = Math.max(0, Math.min(st.length - 1, i + schritt))
+        selT = st[i][0]
+        selE = st[i][1]
+    }
+    function oeffne(t, e) {
+        if (t < 0 || e < 0 || !tage[t] || !tage[t].termine[e]) return
+        offenT = t; offenE = e
+        selT = t
+        const z = zellen.itemAt(t)
+        selE = z ? Math.min(e, z.passt) : e
+        ansicht = "termin"
+    }
+    function neu() {
+        let t = selT >= 0 ? tage[selT].tag : ""
+        if (!t) t = heute >= tage[0].tag && heute <= tage[6].tag ? heute : tage[0].tag
+        formLader.tag = t
+        ansicht = "neu"
+    }
+    function angelegt(t) {
+        // sofort zeigen, die Zentrale bestätigt beim nächsten Abgleich
+        const m0 = stil.tag(t.von)
+        m0.setDate(m0.getDate() - (m0.getDay() + 6) % 7)
+        const m = stil.iso(m0)
+        if (wochen[m]) { wochen[m].o.termine.push(t); wochen[m].bild = "x" }
+        montag = m0
+        ansicht = "woche"
+        zeige(false)
+    }
+
+    Keys.onPressed: function(ev) {
+        if (ansicht !== "woche") return
+        ev.accepted = true
+        switch (stil.taste(ev)) {
+        case Qt.Key_Left: case Qt.Key_PageUp: blaettere(-1); break
+        case Qt.Key_Right: case Qt.Key_PageDown: blaettere(1); break
+        case Qt.Key_Down: case Qt.Key_Tab: wahl(1); break
+        case Qt.Key_Up: case Qt.Key_Backtab: wahl(-1); break
+        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: oeffne(selT, selE); break
+        case Qt.Key_Home: case Qt.Key_H: blaettere(0); break
+        case Qt.Key_N: case Qt.Key_Plus: neu(); break
+        case Qt.Key_R: zeige(true); break
+        case Qt.Key_Escape:
+            if (selT >= 0) { selT = -1; selE = -1 } else schliessen()
+            break
+        default: ev.accepted = false
+        }
+    }
+
+    // ---------------------------------------------------------------- Woche
+    Item {
+        id: woche
+        anchors.fill: parent
+        visible: kal.ansicht === "woche"
+
+        Kopf {
+            id: kopf
+            stil: kal.stil
+            titel: kal.monat()
+            neben: "KW " + kal.kw(kal.montag)
+            lage: kal.hat && kal.lage === "laden" ? "" : kal.lage === "laden" ? "wartet" : kal.lage === "einrichten" ? "" : kal.lage
+            taten: [{ s: "chevron_left", n: "vor" }, { s: "chevron_right", n: "nach" }, { s: "plus", n: "neu" }, { s: "rotate", n: "frisch" }]
+            onTitelGetippt: kal.blaettere(0)
+            onTat: function(n) {
+                if (n === "vor") kal.blaettere(-1)
+                else if (n === "nach") kal.blaettere(1)
+                else if (n === "neu") kal.neu()
+                else kal.zeige(true)
+            }
+        }
+
+        Item {
+            id: feld
+            visible: kal.lage !== "einrichten"
+            x: stil.rand
+            y: stil.kopf
+            width: parent.width - 2 * stil.rand
+            height: parent.height - stil.kopf - stil.fuss
+            readonly property int spalte: Math.floor(width / 7)
+            onHeightChanged: kal.teile(kal.tage)
+            readonly property int tagKopf: 92
+
+            Rectangle {
+                visible: kal.quer
+                y: feld.tagKopf
+                width: parent.width; height: stil.linie
+                color: stil.grau
+            }
+
+            Rectangle {
+                visible: kal.quer && kal.spuren > 0
+                y: feld.tagKopf + 16 + kal.spuren * 52 + 6
+                width: parent.width; height: stil.linie
+                color: stil.grau
+            }
+
+            Repeater {
+                id: zellen
+                model: kal.tage
+                Item {
+                    id: zelle
+                    required property var modelData
+                    required property int index
+                    z: 7 - index                      // Balken über mehrere Tage liegen über den Tageslinien
+                    property int passt: 0
+                    property int mehr: 0
+                    property int mehrY: 0
+                    x: kal.quer ? index * feld.spalte : 0
+                    y: kal.quer ? 0 : kal.oben[index]
+                    width: kal.quer ? feld.spalte : feld.width
+                    height: kal.quer ? feld.height : kal.hoch[index]
+
+                    function richte() {
+                        const r = kal.passe(rep, platz.height, kal.quer ? 22 : 6, 40)
+                        if (!r) return
+                        passt = r.passt
+                        mehr = rep.count - r.passt
+                        mehrY = r.y
+                    }
+                    Component.onCompleted: richte()
+
+                    Rectangle {
+                        visible: zelle.index > 0
+                        width: kal.quer ? stil.linie : parent.width
+                        height: kal.quer ? parent.height : stil.linie
+                        color: stil.grau
+                    }
+                    Text {
+                        x: kal.quer ? 16 : 0
+                        y: kal.quer ? 30 : 30
+                        text: kal.kurz[zelle.index]
+                        color: zelle.modelData.heute ? "black" : stil.grau
+                        font.family: stil.sans
+                        font.pixelSize: 28
+                    }
+                    Rectangle {
+                        visible: zelle.modelData.heute
+                        x: kal.quer ? 64 : 48
+                        y: 17
+                        width: 60; height: 60; radius: 30
+                        border.width: 3
+                        border.color: "black"
+                    }
+                    Text {
+                        x: kal.quer ? 64 : 48
+                        y: 17
+                        width: zelle.modelData.heute || !kal.quer ? 60 : implicitWidth
+                        height: 60
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        text: zelle.modelData.nr
+                        font.family: stil.sans
+                        font.pixelSize: 36
+                    }
+                    MouseArea {
+                        width: kal.quer ? parent.width : 150
+                        height: kal.quer ? feld.tagKopf : parent.height
+                        onClicked: { kal.selT = zelle.index; kal.selE = -1; kal.neu() }
+                    }
+                    Item {
+                        id: platz
+                        x: kal.quer ? 14 : 150
+                        y: kal.quer ? feld.tagKopf + (kal.spuren ? 16 : 24) : 22
+                        width: parent.width - x - (kal.quer ? 12 : 0)
+                        height: parent.height - y - 8
+                        onHeightChanged: zelle.richte()
+                        onWidthChanged: zelle.richte()
+
+                        Repeater {
+                            id: rep
+                            model: zelle.modelData.termine
+                            Item {
+                                id: termin
+                                required property var modelData
+                                required property int index
+                                readonly property bool gewaehlt: kal.selT === zelle.index && kal.selE === index
+                                readonly property bool balken: kal.quer && modelData.ganz
+                                width: platz.width + (balken && modelData.erster ? (modelData.tage - 1) * feld.spalte : 0)
+                                height: balken ? 44 : kal.quer ? worte.height : 40
+                                Rectangle {
+                                    visible: termin.balken && termin.modelData.erster
+                                    anchors.fill: parent
+                                    border.width: stil.linie
+                                    border.color: stil.grau
+                                }
+                                Text {
+                                    visible: termin.balken && termin.modelData.erster
+                                    x: 22
+                                    width: parent.width - 30
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: termin.modelData.titel
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                    font.family: stil.schrift(text, stil.sans)
+                                    font.pixelSize: stil.klein
+                                }
+                                Image {
+                                    visible: !termin.balken || termin.modelData.erster
+                                    width: 10
+                                    height: parent.height
+                                    fillMode: Image.TileVertically
+                                    verticalAlignment: Image.AlignTop
+                                    source: stil.striche[termin.modelData.strich]
+                                }
+                                Column {
+                                    id: worte
+                                    visible: kal.quer && !termin.balken
+                                    x: 22
+                                    width: parent.width - 22
+                                    Text {
+                                        visible: termin.modelData.zeit !== ""
+                                        text: termin.modelData.zeit
+                                        color: stil.grau
+                                        font.family: stil.sans
+                                        font.pixelSize: stil.klein
+                                        lineHeight: 34; lineHeightMode: Text.FixedHeight
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        text: termin.modelData.titel
+                                        textFormat: Text.PlainText
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 3
+                                        elide: Text.ElideRight
+                                        font.family: stil.schrift(text, stil.sans)
+                                        font.pixelSize: 28
+                                        lineHeight: 36; lineHeightMode: Text.FixedHeight
+                                    }
+                                }
+                                Text {
+                                    visible: !kal.quer
+                                    x: 26
+                                    width: 190
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: termin.modelData.zeit
+                                    color: stil.grau
+                                    font.family: stil.sans
+                                    font.pixelSize: stil.klein
+                                }
+                                Text {
+                                    visible: !kal.quer
+                                    x: termin.modelData.ganz ? 26 : 216
+                                    width: parent.width - x
+                                    height: parent.height
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: termin.modelData.titel
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    maximumLineCount: 1
+                                    font.family: stil.schrift(text, stil.sans)
+                                    font.pixelSize: stil.text
+                                }
+                                Rectangle {
+                                    visible: termin.gewaehlt
+                                    x: -8; y: kal.quer ? -8 : -2
+                                    width: parent.width + 14
+                                    height: parent.height + (kal.quer ? 16 : 4)
+                                    color: "transparent"
+                                    border.width: 3
+                                    border.color: "black"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: kal.quer ? -10 : -3
+                                    onClicked: kal.oeffne(zelle.index, termin.index)
+                                }
+                            }
+                        }
+                        Text {
+                            visible: zelle.mehr > 0
+                            y: zelle.mehrY
+                            x: kal.quer ? 22 : 26
+                            height: 40
+                            verticalAlignment: Text.AlignVCenter
+                            text: "+" + zelle.mehr
+                            font.family: stil.sans
+                            font.pixelSize: 28
+                            font.underline: kal.selT === zelle.index && kal.selE === zelle.passt
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -20
+                                onClicked: kal.oeffne(zelle.index, zelle.passt)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            x: stil.rand
+            y: parent.height - stil.fuss
+            width: parent.width - 2 * stil.rand
+            height: stil.linie
+            color: stil.grau
+        }
+        Row {
+            x: stil.rand
+            y: parent.height - stil.fuss + 2
+            height: stil.fuss - 2
+            spacing: 40
+            Repeater {
+                model: kal.kalender
+                Row {
+                    required property string modelData
+                    required property int index
+                    height: parent.height
+                    spacing: 6
+                    Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 10; height: 30
+                        fillMode: Image.TileVertically
+                        verticalAlignment: Image.AlignTop
+                        source: stil.striche[index % 6]
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData
+                        textFormat: Text.PlainText
+                        color: stil.grau
+                        font.family: stil.schrift(text, stil.sans)
+                        font.pixelSize: stil.klein
+                        font.strikeout: kal.gestoert.indexOf(modelData) >= 0
+                    }
+                }
+            }
+        }
+        Zustand {
+            stil: kal.stil
+            anchors.fill: feld
+            lage: kal.lage === "einrichten" || (kal.lage === "fehler" && !kal.hat) ? kal.lage : ""
+            satz: kal.satz
+        }
+    }
+
+    // ---------------------------------------------------------------- Termin
+    Loader {
+        id: terminLader
+        anchors.fill: parent
+        active: kal.ansicht === "termin"
+        focus: active
+        sourceComponent: FocusScope {
+            id: tv
+            focus: true
+            readonly property var liste: kal.tage[kal.offenT] ? kal.tage[kal.offenT].termine : []
+            readonly property var t: liste[kal.offenE] || ({ titel: "", ort: "", notiz: "", kalender: "", zeit: "", strich: 0 })
+            function schritt(n) {
+                const e = kal.offenE + n
+                if (e >= 0 && e < liste.length) kal.oeffne(kal.offenT, e)
+            }
+            Keys.onPressed: function(ev) {
+                ev.accepted = true
+                switch (stil.taste(ev)) {
+                case Qt.Key_Escape: case Qt.Key_Backspace: case Qt.Key_Return: case Qt.Key_Enter: kal.ansicht = "woche"; break
+                case Qt.Key_Left: case Qt.Key_Up: schritt(-1); break
+                case Qt.Key_Right: case Qt.Key_Down: case Qt.Key_Space: schritt(1); break
+                default: ev.accepted = false
+                }
+            }
+            Kopf {
+                stil: kal.stil
+                titel: kal.lang[kal.offenT] + ", " + kal.tage[kal.offenT].nr + ". " + kal.monate[kal.stil.tag(kal.tage[kal.offenT].tag).getMonth()]
+                neben: tv.liste.length > 1 ? (kal.offenE + 1) + " / " + tv.liste.length : ""
+                taten: tv.liste.length > 1
+                       ? [{ s: "chevron_left", n: "vor", aus: kal.offenE === 0 }, { s: "chevron_right", n: "nach", aus: kal.offenE >= tv.liste.length - 1 }, { s: "arrow_left", n: "zu" }]
+                       : [{ s: "arrow_left", n: "zu" }]
+                onTat: function(n) {
+                    if (n === "vor") tv.schritt(-1)
+                    else if (n === "nach") tv.schritt(1)
+                    else kal.ansicht = "woche"
+                }
+            }
+            Image {
+                x: stil.rand
+                y: stil.kopf + 64
+                width: 10
+                height: inhalt.height
+                fillMode: Image.TileVertically
+                verticalAlignment: Image.AlignTop
+                source: stil.striche[tv.t.strich]
+            }
+            Column {
+                id: inhalt
+                x: stil.rand + 34
+                y: stil.kopf + 64
+                width: Math.min(parent.width - 2 * stil.rand - 34, 1100)
+                spacing: 28
+                Text {
+                    width: parent.width
+                    text: tv.t.titel
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    horizontalAlignment: Text.AlignLeft
+                    font.family: stil.schrift(text, stil.lese)
+                    font.pixelSize: 52
+                }
+                Repeater {
+                    model: [{ s: "clock", w: tv.t.zeit || "ganztägig" }, { s: "compass", w: tv.t.ort }, { s: "note", w: tv.t.notiz }]
+                    Item {
+                        required property var modelData
+                        visible: modelData.w !== ""
+                        width: inhalt.width
+                        height: Math.max(48, wert.height)
+                        Image {
+                            y: 2
+                            source: "qrc:/ark/icons/" + modelData.s
+                            sourceSize.width: 40; sourceSize.height: 40
+                        }
+                        Text {
+                            id: wert
+                            x: 64
+                            width: parent.width - 64
+                            text: modelData.w
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 8
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignLeft
+                            font.family: stil.schrift(text, stil.sans)
+                            font.pixelSize: 32
+                            lineHeight: 44; lineHeightMode: Text.FixedHeight
+                        }
+                    }
+                }
+                Text {
+                    x: 64
+                    text: tv.t.kalender
+                    textFormat: Text.PlainText
+                    color: stil.grau
+                    font.family: stil.sans
+                    font.pixelSize: 28
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Neuer Termin
+    Loader {
+        id: formLader
+        property string tag
+        anchors.fill: parent
+        active: kal.ansicht === "neu"
+        focus: active
+        sourceComponent: FocusScope {
+            id: form
+            focus: true
+            property int f: 0                 // 0 Titel, 1 Tag, 2 von, 3 bis, 4 Kalender
+            property date tag: kal.stil.tag(formLader.tag)
+            property int von: start()         // Minuten, -1 = ganztägig
+            property int bis: von + 60
+            property int k: 0
+            property string ziffern: ""
+            property string lage: ""
+            property string satz: ""
+            onFChanged: ziffern = ""
+
+            function start() { const d = new Date(); return Math.min(22, d.getHours() + 1) * 60 }
+            function uhr(m) { const n = ((m % 1440) + 1440) % 1440; return stil.zwei(Math.floor(n / 60)) + ":" + stil.zwei(n % 60) }
+            function tagText() { return kal.kurz[(tag.getDay() + 6) % 7] + " " + tag.getDate() + "." + (tag.getMonth() + 1) + "." }
+            function setzeVon(m) {
+                const dauer = von >= 0 ? bis - von : 60
+                von = Math.max(0, Math.min(1425, m))
+                bis = von + dauer
+            }
+            function setzeBis(m) {
+                if (von < 0) return
+                bis = Math.max(von + 5, Math.min(von + 1435, m))
+            }
+            function dreh(n) {
+                ziffern = ""
+                if (f === 1) tag = kal.plus(tag, n)
+                else if (f === 2) setzeVon((von < 0 ? start() - 15 * n : von) + 15 * n)
+                else if (f === 3) setzeBis(bis + 15 * n)
+                else if (f === 4 && kal.kalender.length) k = (k + n + kal.kalender.length) % kal.kalender.length
+            }
+            function zeit(z) {
+                // "9" 09:00, "14" 14:00, "930" 09:30, "1430" 14:30
+                let h, m = 0
+                if (z.length <= 2) { h = +z; if (h > 23) { h = +z[0]; m = +z[1] * 10 } }
+                else if (z.length === 3) { if (+z.substr(0, 2) > 23) { h = +z[0]; m = +z.substr(1) } else { h = +z.substr(0, 2); m = +z[2] * 10 } }
+                else { h = +z.substr(0, 2); m = +z.substr(2) }
+                return h > 23 || m > 59 ? -1 : h * 60 + m
+            }
+            function ziffer(c) {
+                ziffern = ziffern.length >= 4 ? c : ziffern + c
+                if (f === 1) {
+                    const z = ziffern
+                    const t = +z.substr(0, 2), mo = z.length > 2 ? +z.substr(2) : tag.getMonth() + 1
+                    if (t < 1 || t > 31 || mo < 1 || mo > 12) return
+                    let j = tag.getFullYear()
+                    const heute = new Date()
+                    heute.setHours(0, 0, 0, 0)
+                    let d = new Date(j, mo - 1, t)
+                    if (z.length > 2 && d < heute && heute.getFullYear() === j) d = new Date(j + 1, mo - 1, t)
+                    if (d.getDate() === t) tag = d
+                } else {
+                    const m = zeit(ziffern)
+                    if (m < 0) return
+                    if (f === 2) setzeVon(m)
+                    else setzeBis(m <= von ? m + 1440 : m)
+                }
+            }
+            function sichere() {
+                const titel = eingabe.text.trim()
+                if (!titel) { f = 0; return }
+                if (lage === "wartet") return
+                const t = stil.iso(tag)
+                const o = { titel: titel, ganz: von < 0, kalender: kal.kalender[k] || "" }
+                if (von < 0) { o.von = t; o.bis = t }
+                else {
+                    o.von = t + "T" + uhr(von)
+                    o.bis = stil.iso(kal.plus(tag, bis >= 1440 ? 1 : 0)) + "T" + uhr(bis)
+                }
+                lage = "wartet"
+                satz = ""
+                kal.netz.sende("/z/kalender", o, function(s, a) {
+                    if (s === 200 || s === 202) { lage = ""; kal.angelegt(o) }
+                    else if (s === 0 || s === 503) lage = "netz"
+                    else { lage = "fehler"; satz = a && a.fehler ? a.fehler : "" }
+                })
+            }
+
+            Keys.onPressed: function(ev) {
+                ev.accepted = true
+                const k = stil.taste(ev)
+                if (k === Qt.Key_Escape) kal.ansicht = "woche"
+                else if (k === Qt.Key_Return || k === Qt.Key_Enter) sichere()
+                else if (k === Qt.Key_Tab || k === Qt.Key_Down) f = Math.min(4, f + 1)
+                else if (k === Qt.Key_Backtab || k === Qt.Key_Up) f = Math.max(0, f - 1)
+                else if (f > 0 && k === Qt.Key_Left) dreh(-1)
+                else if (f > 0 && (k === Qt.Key_Right || k === Qt.Key_Space)) dreh(1)
+                else if (f > 0 && k >= Qt.Key_0 && k <= Qt.Key_9) { if (f < 4) ziffer(String(k - Qt.Key_0)) }
+                else if (f === 2 && (k === Qt.Key_Backspace || k === Qt.Key_Delete)) { von = -1; ziffern = "" }
+                else ev.accepted = false
+            }
+
+            Kopf {
+                id: fkopf
+                stil: kal.stil
+                symbol: "plus"
+                titel: kal.monate[form.tag.getMonth()]
+                lage: form.lage
+                neben: form.satz
+                taten: [{ s: "arrow_left", n: "zu" }, { s: "checkmark", n: "ja" }]
+                onTat: function(n) { if (n === "ja") form.sichere(); else kal.ansicht = "woche" }
+            }
+            Zeichenart { id: art; x: stil.rand; y: stil.kopf; width: reihen.width; height: 112 }
+            Column {
+                id: reihen
+                x: stil.rand
+                y: stil.kopf
+                width: Math.min(parent.width - 2 * stil.rand, 1100)
+                Repeater {
+                    model: [{ s: "text_t" }, { s: "calendar" }, { s: "clock" }, { s: "layers" }]
+                    Item {
+                        id: reihe
+                        required property var modelData
+                        required property int index
+                        readonly property bool dran: index === 0 ? form.f === 0 : index === 1 ? form.f === 1 : index === 2 ? form.f === 2 || form.f === 3 : form.f === 4
+                        width: reihen.width
+                        height: 112
+                        Rectangle { visible: reihe.dran; x: -24; y: 28; width: 6; height: 56; color: "black" }
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            source: "qrc:/ark/icons/" + reihe.modelData.s
+                            sourceSize.width: 40; sourceSize.height: 40
+                        }
+                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: stil.linie; color: reihe.index === 0 ? "black" : stil.grau }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: function(m) { form.f = reihe.index < 2 ? reihe.index : reihe.index === 2 ? (m.x > 330 ? 3 : 2) : 4; if (form.f === 0) eingabe.forceActiveFocus(); else form.forceActiveFocus() }
+                        }
+                        Knopf {
+                            visible: reihe.index > 0
+                            anchors.right: rechts.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            symbol: "chevron_left"
+                            onGetippt: { if (!reihe.dran) form.f = reihe.index === 3 ? 4 : reihe.index; form.dreh(-1) }
+                        }
+                        Knopf {
+                            id: rechts
+                            visible: reihe.index > 0
+                            anchors.right: parent.right
+                            anchors.rightMargin: -20
+                            anchors.verticalCenter: parent.verticalCenter
+                            symbol: "chevron_right"
+                            onGetippt: { if (!reihe.dran) form.f = reihe.index === 3 ? 4 : reihe.index; form.dreh(1) }
+                        }
+                    }
+                }
+            }
+            TextInput {
+                id: eingabe
+                x: stil.rand + 72
+                y: stil.kopf
+                width: reihen.width - 72
+                height: 112
+                focus: form.f === 0
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                font.family: stil.schrift(text, stil.sans)
+                font.pixelSize: 36
+                maximumLength: 120
+                cursorDelegate: Rectangle { width: 2; color: "black"; visible: eingabe.activeFocus }
+                onTextChanged: art.tippt()
+            }
+            Text {
+                x: stil.rand + 72; y: stil.kopf + 112; height: 112
+                verticalAlignment: Text.AlignVCenter
+                text: form.tagText()
+                font.family: stil.sans; font.pixelSize: 36
+                font.underline: form.f === 1
+            }
+            Text {
+                id: vonText
+                x: stil.rand + 72; y: stil.kopf + 224; height: 112
+                verticalAlignment: Text.AlignVCenter
+                text: form.von < 0 ? "ganztägig" : form.uhr(form.von)
+                font.family: stil.sans; font.pixelSize: 36
+                font.underline: form.f === 2
+            }
+            Text {
+                visible: form.von >= 0
+                x: stil.rand + 72 + 130; y: stil.kopf + 224; height: 112
+                verticalAlignment: Text.AlignVCenter
+                text: "–"
+                color: stil.grau
+                font.family: stil.sans; font.pixelSize: 36
+            }
+            Text {
+                visible: form.von >= 0
+                x: stil.rand + 72 + 190; y: stil.kopf + 224; height: 112
+                verticalAlignment: Text.AlignVCenter
+                text: form.uhr(form.bis)
+                font.family: stil.sans; font.pixelSize: 36
+                font.underline: form.f === 3
+            }
+            Image {
+                x: stil.rand + 72; y: stil.kopf + 336 + 36
+                width: 10; height: 40
+                fillMode: Image.TileVertically
+                source: stil.striche[form.k % 6]
+            }
+            Text {
+                x: stil.rand + 72 + 26; y: stil.kopf + 336; height: 112
+                verticalAlignment: Text.AlignVCenter
+                text: kal.kalender[form.k] || ""
+                textFormat: Text.PlainText
+                font.family: stil.sans; font.pixelSize: 36
+                font.underline: form.f === 4
+            }
+        }
+    }
+}

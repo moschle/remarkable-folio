@@ -1,0 +1,81 @@
+# Folio: Aufbau und Schnittstelle
+
+Ziel: reMarkable 2 (Software 3.29.0.153) mit Type Folio als Hauptgerät. Vier Bereiche als echte Einträge in der
+originalen Seitenleiste: Kalender, Post, Claude, Anki. Texte entstehen nur im Original.
+
+    Seiten (QML in xochitl)  ->  Bote (Go, auf dem Gerät, 127.0.0.1:8877)  ->  Zentrale (Python, Heimserver, :8788)
+
+- Seiten: nur Darstellung. Sprechen nur mit dem Boten (XMLHttpRequest).
+- Bote: Vorrat (Cache), Warteschlange ohne Netz, Zugriff auf Dokumente, Sicherungen. Kennt den Schlüssel der Zentrale.
+- Zentrale: Home-Assistant-App (amd64, Docker). Kalender, IMAP/SMTP, Claude, Anki. Alle Zugangsdaten nur dort, in den App-Optionen.
+
+## Allgemein
+JSON, UTF-8, Zeiten lokal Europe/Berlin als 2026-12-23T09:00, Tage als 2026-12-23.
+Fehler: HTTP 4xx/5xx mit {"fehler": "kurzer deutscher Satz"}. Nicht eingerichtet: 409 {"fehler": "...", "einrichten": true}.
+Zentrale: jede Route außer GET /gesund braucht "Authorization: Bearer <schluessel>" (>= 24 Zeichen, zeitkonstanter Vergleich).
+Jeder POST trägt den Kopf "X-Kennung: <uuid>". Die Zentrale merkt sich Kennung+Antwort 7 Tage und führt nichts doppelt aus.
+Bleibt ein Auftrag ohne Antwort, schickt die Seite denselben Auftrag (Pfad und Inhalt gleich) zehn Minuten lang mit derselben Kennung.
+
+## Bote für die Seiten
+GET  /z/<pfad>?...            live von der Zentrale, Antwort wird als Vorrat gespeichert. Zentrale nicht erreichbar: 503.
+GET  /vorrat/<pfad>?...       letzter gespeicherter Stand, sofort; 204 wenn keiner. Kopf X-Stand: Zeitpunkt.
+POST /z/<pfad>                weiterreichen. Ohne Netz: Pfade kalender, post/antwort, post/gelesen, post/verschieben, anki/antwort kommen in die
+                              Warteschlange -> 202 {"wartet": true}. Andere -> 503.
+GET  /stand                   {"netz": bool, "wartet": n}
+GET  /wlan                    {"stand": "offen"|"anmelden"|"aus"}, höchstens alle 20 s eine Anfrage ins Netz
+GET  /wlan/seite              {"stand","name","titel","teile":[{"art":"text"|"feld"|"haken"|"wahl"|"knopf"|"link","text","id","geheim","wert","an","auswahl"}]}, die Anmeldeseite von vorn
+POST /wlan/tat {"id","werte":{"id":"wert"}} -> Formular abschicken oder Verweis folgen, Antwort wie /wlan/seite
+GET  /dokumente               [{"id","name","ordner","geaendert"}] zuletzt bearbeitete Notizbücher mit Text, max. 30, ohne Ordner "Verwaltung" (auch darunter)
+POST /claude/frage            {"text","dokument": id|null} Bote hängt die Seiten an und reicht an die Zentrale weiter
+POST /claude/uebernehmen      {"aenderung": id} Bote sichert, holt die neue Fassung von der Zentrale, schreibt sie -> {"ok":true}
+POST /ablegen                 {"mail": id, "anhang": nr, "ziel": "remarkable"|"fachtexte"|"verwaltung"}
+
+## Zentrale
+GET  /gesund -> "ok"
+GET  /bereiche -> {"kalender":true,"post":bool,"claude":bool,"anki":bool} (eingerichtet?)
+
+### Kalender (Home Assistant Core API über http://supervisor/core/api, Token SUPERVISOR_TOKEN)
+GET  /kalender?von=&bis= -> {"stand","termine":[{"titel","ort","notiz","kalender","von","bis","ganz"}],"fehler":["Name"],"kalender":["Privat","Uni",...]}
+     Gelesen werden nur die Kalender aus den Optionen.
+     ganztägig: von/bis nur Tage, bis = letzter Tag einschließlich. Doppelte (gleiche Zeit+Titel) nur einmal. Sortiert, ganztägige zuerst.
+POST /kalender {"titel","von","bis","ganz","kalender"} -> calendar.create_event. {"ok":true}.
+
+### Post (IMAP/SMTP, mehrere Konten, KI-frei)
+GET  /post?seite=1[&ordner=gesendet|papierkorb] -> {"stand","mails":[{"id","konto","von","adresse","betreff","zeit","neu":bool,"anhang":bool}],"seiten":n,"fehler":[konto]} 9 je Seite, neueste zuerst nach Ankunft, ohne ordner der Posteingang
+GET  /post/mail?id= -> {"id","konto","von","adresse","antwort_an","an","betreff","signiert":bool,"zeit","absaetze":[{"text","rtl":bool}],"frueher":[{"text","rtl"}],"anhaenge":[{"nr","name","art","groesse","seiten"}]}
+     antwort_an: wohin eine Antwort wirklich geht (Reply-To, sonst From); das zeigt die Antwortseite vor dem Senden.
+     text ist reiner Text; Signaturen, Werbung, Zitatköpfe und Zählpixel weg; zitierter Verlauf in "frueher".
+POST /post/gelesen {"id"}
+POST /post/verschieben {"id","ziel":"papierkorb"|"zurueck"} -> auf dem Server verschoben, {"ok":true}; auch wenn die Mail schon weg ist
+POST /post/antwort {"id","text"} -> Antwort an den Absender mit In-Reply-To/References, Kopie in Gesendet. {"ok":true,"an":adresse}
+     502 = Ausfall, der Bote versucht es wieder; 502 mit "unklar":true = vielleicht gesendet, wird nie von selbst wiederholt
+     (auch wenn die Zentrale mitten im Versand neu gestartet ist); 422 = der Mailserver lehnt endgültig ab, kein neuer Versuch.
+GET  /post/anhang?id=&nr=&pdf=1 -> Bytes; Word/Bilder mit pdf=1 als PDF
+GET  /post/zertifikat -> {"datei":bool,"passwort":bool,"adressen":[...],"bis":"2027-06-30"}; PUT /post/zertifikat (Bytes der .p12)
+     Antworten aus einem Konto, auf dessen Adresse das Zertifikat lautet, gehen mit S/MIME-Signatur hinaus. Passt das Passwort nicht oder ist es abgelaufen: 409, nichts gesendet
+POST /post/ablegen {"id","nr","ziel":"fachtexte"|"verwaltung"} -> nach /share/fachtexte bzw. /share/verwaltung-eingang
+
+### Claude
+GET  /claude -> {"verlauf":[eintrag],"denkt":bool,"frei":minuten,"zu":bool}
+     eintrag = {"wer":"ich"|"claude","text","rtl"} oder {"wer":"claude","aenderung":{"id","alt","neu","stand":"offen"|"ja"|"nein"}}
+POST /claude/frage {"text","dokument":{"id","name","seiten":[{"id","rm":base64}]}|null} -> 202 sofort, Antwort entsteht im Hintergrund, Seite fragt GET /claude alle 2 s
+POST /claude/uebernehmen {"aenderung","seite":{"id","rm":base64}} -> {"rm":base64} oder 409 wenn der alte Satz nicht mehr genau einmal da ist
+POST /claude/ablehnen {"aenderung"}
+POST /claude/neu -> Verlauf leeren (archivieren)
+Claude-Zeit: Minuten je Tag und Uhrzeiten in den Optionen.
+
+### Anki (Paket anki, eigene Sammlung, AnkiWeb-Abgleich)
+GET  /anki -> {"stapel":[{"id","name","kurz","ebene","kinder","zu","neu","lernen","wiederholen"}],"stand"} Zahlen samt Unterstapeln; Stapel "Archiv" fehlen
+POST /anki/klappen {"stapel","zu":bool} -> {"ok":true}
+GET  /anki/karten?stapel= -> {"stapel","karten":[{"id","frage":[zeile],"antwort":[zeile],"stufen":["1 Min.","10 Min.","2 T.","4 T."]}],"rest":n} bis 100 fällige
+     zeile = {"text","rtl":bool,"gross":bool}
+POST /anki/antwort {"karte","note":1..4,"zeit":iso} -> {"ok":true}
+POST /anki/zurueck -> letzte Antwort zurücknehmen
+POST /anki/abgleich -> AnkiWeb-Abgleich, {"ok":true,"stand"}. Voller Abgleich nötig: 409, nie von selbst hochladen oder überschreiben.
+
+### Fachtexte (Originale, /share/fachtexte)
+GET  /fachtexte -> {"texte":[{"id","datei","titel","gruppe","stand":"läuft"|"offen"|"gelesen"|"","art","groesse"}]}
+GET  /fachtexte/datei?id= -> Bytes
+PUT  /claude/mempalace (SQLite-Auszug vom Mac: texte(text, bereich, quelle))
+PUT  /fachtexte/datei?name= (Bytes), PUT /fachtexte/liste [{"datei","titel","gruppe","stand"}] in Lesereihenfolge: nur der Mac
+Bote: POST /fachtexte/laden {"id","titel"} -> {"ok","datei","ordner","name"}; GET /fachtexte/geladen -> Namen in der Bibliothek

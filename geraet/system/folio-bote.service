@@ -1,0 +1,14 @@
+[Unit]
+Description=Folio Bote
+RequiresMountsFor=/home/root
+After=network.target
+
+[Service]
+ExecStart=/home/root/folio/bote
+Restart=always
+RestartSec=5
+Nice=5
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target

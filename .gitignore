@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# Schlüssel und Zertifikate entstehen auf deinem Rechner und gehören nie ins Repository
+tls.pem
+*.crt
+bote.json
+paket/
+# Schriften und Symbole von reMarkable: nicht weitergeben
+vorschau/schriften/
+vorschau/lib/
+*.rcc
+vorschau/bilder/
+bild_*.png
+mac/sicherung/
+mac/*.json
+mac/*.log
+mac/.s*

@@ -1,0 +1,50 @@
+configuration:
+  schluessel:
+    name: Schlüssel
+    description: Gemeinsames Geheimnis mit dem Boten auf dem reMarkable, mindestens 24 Zeichen.
+  kalender:
+    name: Kalender
+    description: "Je Zeile Entität=Name, zum Beispiel calendar.privat=Privat."
+  post:
+    name: Postkonten
+    description: Ein Eintrag je Konto. Ohne Passwort bleibt das Konto abgeschaltet.
+    fields:
+      name:
+        name: Name
+        description: Anzeigename des Kontos.
+      adresse:
+        name: Adresse
+        description: E-Mail-Adresse, auch Absender der Antworten.
+      benutzer:
+        name: Benutzer
+        description: Anmeldename beim Anbieter.
+      passwort:
+        name: Passwort
+        description: Am besten ein eigenes App-Passwort.
+      imap:
+        name: IMAP-Server
+        description: "Rechnername, bei Bedarf mit :Port (sonst 993)."
+      smtp:
+        name: SMTP-Server
+        description: Rechnername.
+      smtp_port:
+        name: SMTP-Port
+        description: 465 (TLS) oder 587 (STARTTLS).
+  smime_passwort:
+    name: Passwort der Signatur
+    description: Passwort der .p12-Datei. Damit gehen Antworten aus dem passenden Konto mit S/MIME-Signatur hinaus. Leer heißt ohne Signatur.
+  claude_schluessel:
+    name: Claude-Schlüssel
+    description: API-Schlüssel von Anthropic. Leer lässt den Bereich aus.
+  claude_minuten:
+    name: Claude-Minuten am Tag
+  claude_von:
+    name: Claude offen ab (Uhr)
+  claude_bis:
+    name: Claude offen bis (Uhr)
+  anki_benutzer:
+    name: AnkiWeb-Benutzer
+  anki_passwort:
+    name: AnkiWeb-Passwort
+network:
+  8788/tcp: Zugang für den Boten auf dem reMarkable

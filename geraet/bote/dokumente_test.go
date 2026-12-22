@@ -1,0 +1,26 @@
+package main
+
+import "testing"
+
+// Claude sieht nichts aus Verwaltung/Unterlagen, auch nicht tiefer darunter, im Papierkorb oder mit abgerissener Ordnerkette.
+func TestFrei(t *testing.T) {
+	m := map[string]meta{
+		"o":  {Name: " verwaltung ", Typ: "CollectionType"},
+		"u":  {Name: "2026", Typ: "CollectionType", Eltern: "o"},
+		"a":  {Name: "Bescheid", Typ: "DocumentType", Eltern: "u"},
+		"s":  {Name: "Schreiben", Typ: "CollectionType"},
+		"b":  {Name: "Roman", Typ: "DocumentType", Eltern: "s"},
+		"c":  {Name: "weg", Typ: "DocumentType", Eltern: "trash"},
+		"d":  {Name: "gelöscht", Typ: "DocumentType", Deleted: true},
+		"e":  {Name: "verwaist", Typ: "DocumentType", Eltern: "fehlt"},
+		"f":  {Name: "Unterlagen", Typ: "CollectionType", Eltern: "s"},
+		"g":  {Name: "Vertrag", Typ: "DocumentType", Eltern: "f"},
+		"k1": {Name: "Kreis", Typ: "CollectionType", Eltern: "k2"},
+		"k2": {Name: "Kreis", Typ: "CollectionType", Eltern: "k1"},
+	}
+	for id, soll := range map[string]bool{"a": false, "b": true, "c": false, "d": false, "e": false, "g": false, "k1": false} {
+		if frei(m, id) != soll {
+			t.Errorf("%s: frei=%v", id, !soll)
+		}
+	}
+}

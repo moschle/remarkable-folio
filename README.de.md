@@ -1,0 +1,81 @@
+# folio: Mail, Kalender, Claude und Anki in der Seitenleiste des reMarkable 2
+
+*English: [README.md](README.md)*
+
+Fünf Einträge in der **originalen** Seitenleiste: Kalender, Mail, Claude, Anki, Fachtexte. Kein Starter, kein zweites
+System, bedienbar mit dem Type Folio. Geschrieben wird weiter im Editor von reMarkable. Schriften und Symbole nimmt
+folio vom Gerät, sie liegen nicht in diesem Repository.
+
+> **Auf eigene Gefahr.** Getestet auf genau einem Gerät: reMarkable 2, Software **3.29.0.153**. Auf jeder anderen Version
+> bleibt alles original, nach einem Systemupdate muss folio neu eingebaut und oft angepasst werden. Sichere deine
+> Dokumente vorher. Kein Produkt von reMarkable, Anthropic oder Anki, von keinem davon unterstützt.
+
+![Kalender](bilder/kalender_quer.png)
+![Claude](bilder/claude_quer.png)
+![Anki](bilder/anki_quer.png)
+![WLAN-Anmeldung](bilder/wlan_quer.png)
+
+*Vorschau am Rechner mit erfundenen Daten.*
+
+## Was es kann
+
+| | |
+|---|---|
+| **Kalender** | Woche aus Home Assistant, neue Termine eintragen |
+| **Mail** | mehrere IMAP-Konten in einer Liste, lesen, antworten (auf Wunsch mit S/MIME-Signatur), in den Papierkorb legen, Anhänge ablegen |
+| **Claude** | Gespräch über das geöffnete Notizbuch; Änderungen schlägt es nur vor, übernommen wird erst nach deinem Ja |
+| **Anki** | Stapel als Baum zum Einklappen, Karten lernen, Abgleich mit AnkiWeb |
+| **WLAN-Anmeldung** | erscheint nur vor einer Anmeldeseite (Bibliotheken, Bahn): Text, Felder und Knöpfe ohne Browser; Seiten, die nur aus JavaScript bestehen, gehen nicht |
+| **PDF neben dem Text** | ein PDF rechts neben dem Notizbuch, in dem du schreibst (quer, neu) |
+| **Fachtexte** | Liste der PDF auf dem Heimserver, geladen wird bei Bedarf |
+| **Schreiben** (Mac) | Markdown aus einem Obsidian-Ordner und Notizbücher auf dem Gerät in beide Richtungen |
+
+Ohne Netz zeigen die Seiten den letzten Stand; Antworten und Karten warten in einer Schlange.
+
+## Aufbau
+
+    Seiten (QML in xochitl)  →  Bote (Go, auf dem Gerät)  →  Zentrale (Python, Home Assistant)
+
+Zugangsdaten für Mail, Claude und Anki liegen nur in den Optionen der Home-Assistant-App. Das Gerät kennt nur den
+Schlüssel zur Zentrale. Die Schnittstelle steht in [VERTRAG.md](VERTRAG.md).
+
+## Voraussetzungen
+
+- reMarkable 2 mit Software 3.29.0.153 und ssh-Zugang
+- darauf [xovi](https://github.com/asivery/xovi) mit
+  [qt-resource-rebuilder](https://github.com/asivery/rm-xovi-extensions) in `/home/root/xovi`
+- Home Assistant OS auf amd64, mit Zugriff auf den Ordner für lokale Apps (Add-ons)
+- ein Rechner mit Go und openssl; für den Abgleich der Texte ein Mac mit Python ab 3.10
+
+## Einbau
+
+Die Skripte für Gerät und Mac sind an einem Versuchsaufbau durchgelaufen, auch der Weg zurück, aber noch bei niemand anderem. Lies sie, bevor du sie startest.
+
+1. `./einrichten.sh 192.0.2.10` mit der Adresse deines Home Assistant. Das erzeugt Schlüssel, Zertifikat und das Paket.
+2. Den Ordner `zentrale` als `remarkable_zentrale` in den Ordner für lokale Apps kopieren, in Home Assistant
+   installieren und in den Optionen den Schlüssel aus `~/.folio/schluessel`, Kalender und Konten eintragen.
+3. `./aufspielen.sh` spielt das Paket über USB auf und setzt die Einträge ein. Erst wenn alles läuft:
+   `./aufspielen.sh autostart`.
+4. Für die Texte am Mac: `mac/einrichten.sh`.
+5. Auf Wunsch signierte Antworten: `python3 mac/signatur.py zertifikat.p12`, dann ihr Passwort in den Optionen der App eintragen.
+
+**Zurück zum Original:** auf dem Gerät `/home/root/folio/ausbauen.sh`. Bleibt die Oberfläche nach dem Start nicht stabil,
+geht folio von selbst zurück und schaltet seinen Autostart ab.
+
+## Gut zu wissen
+
+- Claude läuft über die API und kostet je nach Nutzung. Gesendete Texte gehen an Anthropic. Ordner mit den Namen
+  „Verwaltung“, „Verwaltungsunterlagen“ und „Unterlagen“ sind für Claude gesperrt.
+- Die Oberfläche ist auf Deutsch.
+- Mail, Kalender, Claude und Anki brauchen das Heimnetz: Die Zentrale ist von außen nicht erreichbar, solange du das nicht selbst einrichtest.
+- Neue Notizbücher aus dem Abgleich brauchen einen Neustart der Oberfläche. Er kommt nur, wenn zehn Minuten niemand
+  das Gerät benutzt hat.
+
+## Spenden
+
+folio ist kostenlos und bleibt es. Wer mag: [Liberapay](https://liberapay.com/moschle) · [Ko-fi](https://ko-fi.com/moschle)
+
+## Lizenz
+
+[AGPL-3.0](LICENSE), weil die Zentrale das Paket [anki](https://github.com/ankitects/anki) benutzt. Fremde Teile:
+[THIRD_PARTY.md](THIRD_PARTY.md). Entstanden mit Claude Code.

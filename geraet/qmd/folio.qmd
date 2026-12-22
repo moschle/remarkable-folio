@@ -1,0 +1,218 @@
+VERSION 3.29.0.153
+
+; Eigene Einträge in der originalen Seitenleiste, unter "Meine Dateien" und seinen Filtern.
+AFFECT /qml/device/view/navigator/Sidebar.qml
+    TRAVERSE FocusScope#root
+        REPLACE activeView WITH {
+            property int activeView: folioSeite !== "" ? -1 : ViewManager.activeView
+        }
+        LOCATE AFTER activeView
+        INSERT {
+            property string folioSeite: ""
+            property bool folioWlan: false
+            signal folioGewaehlt(string seite)
+            // Quer reicht die Höhe sonst nicht bis zu den Einstellungen
+            readonly property bool folioMitWlan: folioWlan || folioSeite === "wlan"
+            readonly property int folioHoehe: height > 1500 ? Common.Values.navigatorSidebarItemHeight : folioMitWlan ? 90 : 104
+        }
+        TRAVERSE ColumnLayout#filterColumn
+            TRAVERSE ArkControls.SidebarItem#filterPinned
+                REPLACE Layout.preferredHeight WITH {
+                    Layout.preferredHeight: root.folioHoehe
+                }
+            END TRAVERSE
+            TRAVERSE ArkControls.SidebarItem#filterTags
+                REPLACE Layout.preferredHeight WITH {
+                    Layout.preferredHeight: root.folioHoehe
+                }
+            END TRAVERSE
+            TRAVERSE ArkControls.SidebarItem#filterTrashed
+                REPLACE Layout.preferredHeight WITH {
+                    Layout.preferredHeight: root.folioHoehe
+                }
+            END TRAVERSE
+            TRAVERSE Common.Background#spacer
+                REPLACE Layout.fillHeight WITH {
+                    Layout.fillHeight: false
+                }
+            END TRAVERSE
+            ; Gruppen: Dateien samt Papierkorb, Programme, Hilfe und Einstellungen
+            LOCATE AFTER ArkControls.SidebarItem#filterTrashed
+            INSERT {
+                Rectangle {
+                    Layout.preferredWidth: filterColumn.width
+                    Layout.preferredHeight: 2
+                    color: Common.Values.colorBlack
+                }
+                Repeater {
+                    model: [["kalender", "Kalender", "qrc:/ark/icons/calendar"], ["post", "Mail", "/home/root/folio/seiten/mail.svg"], ["claude", "Claude", "/home/root/folio/seiten/claude.svg"], ["anki", "Anki", "qrc:/ark/icons/cards_three_image"], ["fachtexte", "Fachtexte", "qrc:/ark/icons/open_book"]].concat(root.folioMitWlan ? [["wlan", "WLAN-Anmeldung", "qrc:/ark/icons/globe"]] : [])
+                    delegate: ArkControls.SidebarItem {
+                        required property var modelData
+                        objectName: "folio-" + modelData[0]
+                        text: modelData[1]
+                        iconSource: modelData[2]
+                        highlighted: root.folioSeite === modelData[0]
+                        onClicked: {
+                            root.toggle();
+                            root.folioGewaehlt(modelData[0]);
+                        }
+                        Layout.preferredHeight: root.folioHoehe
+                        Layout.preferredWidth: filterColumn.width
+                    }
+                }
+                Item {
+                    Layout.fillHeight: true
+                }
+            }
+        END TRAVERSE
+    END TRAVERSE
+END AFFECT
+
+AFFECT /qml/device/view/navigator/Navigator.qml
+    TRAVERSE FocusScope#root
+        LOCATE AFTER sidebarOpen
+        INSERT {
+            property string folioSeite: ""
+            function folioZurueck() {
+                if (folioLader.visible && !sidebarOpen)
+                    folioLader.forceActiveFocus();
+            }
+            onVisibleChanged: Qt.callLater(folioZurueck)
+            // Der Eintrag "WLAN-Anmeldung" erscheint nur vor einer Anmeldeseite (Bahn, Bibliothek)
+            property bool folioWlan: false
+            function folioWlanPruefen() {
+                const x = new XMLHttpRequest();
+                x.onreadystatechange = () => { if (x.readyState === XMLHttpRequest.DONE && x.status === 200) root.folioWlan = JSON.parse(x.responseText).stand === "anmelden"; };
+                x.open("GET", "http://127.0.0.1:8877/wlan");
+                x.send();
+            }
+            onSidebarOpenChanged: {
+                if (sidebarOpen) folioWlanPruefen();
+                Qt.callLater(folioZurueck);
+            }
+        }
+        TRAVERSE CloseShortcut[.objectName="nav-close"]
+            REPLACE enabled WITH {
+                enabled: root.visible && !root.isSubdialogOpen && root.folioSeite === ""
+            }
+        END TRAVERSE
+        RENAME openExplorer TO openExplorerOriginal
+        INSERT {
+            function openExplorer(filter, navigationId) {
+                root.folioSeite = "";
+                openExplorerOriginal(filter, navigationId ?? Strings.libraryExplorerId);
+            }
+        }
+        TRAVERSE HomeScreen.CreateMenu#createMenu
+            REPLACE showCreateMenu WITH {
+                showCreateMenu: root.folioSeite === "" && root.movePageSelection.isEmpty && root.selection.size === 0 && !root.movingEntities
+            }
+        END TRAVERSE
+        TRAVERSE CloseShortcut[.objectName="page-selection-info-close"]
+            LOCATE AFTER ALL
+            INSERT {
+                enabled: root.folioSeite === ""
+            }
+        END TRAVERSE
+        LOCATE BEFORE Sidebar#_sidebar
+        INSERT {
+            Connections {
+                target: ViewManager
+                function onActiveViewChanged() { root.folioSeite = ""; }
+            }
+            Loader {
+                id: folioLader
+                anchors.fill: parent
+                anchors.topMargin: contentHeader.height
+                visible: root.folioSeite !== ""
+                focus: visible
+                asynchronous: true
+                active: false
+                source: "file:///home/root/folio/seiten/Folio.qml"
+                onLoaded: {
+                    item.seite = Qt.binding(() => root.folioSeite);
+                    item.aktiv = Qt.binding(() => root.visible && !root.sidebarOpen && root.folioSeite !== "" && BatteryManager.displayState === BatteryManager.Normal);
+                    item.importeur = (pfad, ordner) => DocumentImporter.importFromUrls(["file://" + encodeURI(pfad)], ordner);
+                    item.focus = true;
+                    root.folioZurueck();
+                }
+                onVisibleChanged: { if (visible) active = true; }
+                Connections {
+                    target: folioLader.item
+                    function onSchliessen() { root.folioSeite = ""; }
+                }
+                Timer {
+                    interval: 8000
+                    running: true
+                    onTriggered: folioLader.active = true
+                }
+            }
+        }
+        TRAVERSE Sidebar#_sidebar
+            LOCATE AFTER ALL
+            INSERT {
+                folioSeite: root.folioSeite
+                folioWlan: root.folioWlan
+                onFolioGewaehlt: function(seite) {
+                    root.clearDocumentSelections();
+                    root.folioSeite = seite;
+                }
+            }
+            REBUILD onOpenExplorer
+                LOCATE BEFORE { if }
+                INSERT { root.folioSeite = ""; }
+            END REBUILD
+        END TRAVERSE
+    END TRAVERSE
+END AFFECT
+
+; Ein PDF rechts neben dem Notizbuch (Beiblatt.qml). Der Editor bleibt original und wird nur schmaler.
+AFFECT /qml/device/view/documentview/DocumentView.qml
+    TRAVERSE FocusScope#root
+        LOCATE BEFORE DeviceSceneView#sceneView
+        INSERT {
+            readonly property int folioBreite: folioBeiblatt.item && folioBeiblatt.item.sichtbar ? Math.round(width / 2) : 0
+        }
+        TRAVERSE DeviceSceneView#sceneView
+            REPLACE anchors.leftMargin WITH {
+                anchors.leftMargin: adjustViewPopup.active ? adjustViewPopup.horizontalMargin : root.folioBreite > 0 && toolbar.shown && toolbar.position === ToolbarPositioner.Position.Left ? toolbar.innerWidth : 0
+            }
+            REPLACE anchors.rightMargin WITH {
+                anchors.rightMargin: adjustViewPopup.active ? adjustViewPopup.horizontalMargin : root.folioBreite
+            }
+            REPLACE viewWidth WITH {
+                viewWidth: root.width - root.folioBreite
+            }
+        END TRAVERSE
+        TRAVERSE Item#_uiContainer
+            TRAVERSE ZoomButton#zoomButton
+                REPLACE visible WITH {
+                    visible: root.folioBreite === 0 && (zoomLevel !== defaultScale && !adjustViewPopup.visible || scrollLockVisualCue.visible || (sceneView.scrollbarsVisible && !toolbar.expanded && didZoom))
+                }
+            END TRAVERSE
+            TRAVERSE Background#pageLabel
+                LOCATE AFTER anchors.horizontalCenter
+                INSERT {
+                    anchors.horizontalCenterOffset: -root.folioBreite / 2
+                }
+            END TRAVERSE
+        END TRAVERSE
+        LOCATE AFTER ALL
+        INSERT {
+            Loader {
+                id: folioBeiblatt
+                anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                width: Math.round(root.width / 2)
+                asynchronous: true
+                active: root.document !== null && KeyboardInfo.keyboardConnected
+                source: "file:///home/root/folio/seiten/Beiblatt.qml"
+                onLoaded: {
+                    item.editor = sceneView;
+                    item.notizbuch = Qt.binding(() => root.document ? root.document.id : "");
+                    item.leiste = Qt.binding(() => toolbar.shown);
+                    item.moeglich = Qt.binding(() => root.visible && root.width > root.height && sceneView.notePage && !root.fullscreenSubDialogOpen && !adjustViewPopup.active);
+                }
+            }
+        }
+    END TRAVERSE
+END AFFECT

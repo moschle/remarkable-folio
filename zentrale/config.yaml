@@ -1,0 +1,44 @@
+name: reMarkable-Zentrale
+version: "0.3.6"
+slug: remarkable_zentrale
+description: Kalender, Post, Claude und Anki für das reMarkable
+arch:
+  - amd64
+init: true
+boot: auto
+startup: application
+homeassistant_api: true
+ports:
+  8788/tcp: 8788
+map:
+  - share:rw
+options:
+  schluessel: ""
+  kalender: []
+  post: []
+  smime_passwort: ""
+  claude_schluessel: ""
+  claude_minuten: 1440
+  claude_von: 0
+  claude_bis: 24
+  anki_benutzer: ""
+  anki_passwort: ""
+schema:
+  schluessel: password
+  kalender:
+    - str
+  post:
+    - name: str
+      adresse: email
+      benutzer: str
+      passwort: password?
+      imap: str
+      smtp: str
+      smtp_port: port
+  smime_passwort: password
+  claude_schluessel: password
+  claude_minuten: int(0,1440)
+  claude_von: int(0,23)
+  claude_bis: int(0,24)
+  anki_benutzer: str
+  anki_passwort: password

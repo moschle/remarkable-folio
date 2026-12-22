@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Attrappe des Boten auf 127.0.0.1:8877 mit erfundenen Daten, für die Vorschau der Seiten.
+
+    python3 attrappe.py            läuft allein, Lage über GET /_lage?fall=voll&netz=0&vorrat=1&claude=zu
+"""
+import json, threading, datetime, base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+LAGE = {"fall": "normal",      # normal | leer | voll | einrichten | fehler
+        "netz": True,          # Zentrale erreichbar
+        "vorrat": True,        # Bote hat einen gespeicherten Stand
+        "claude": "normal",    # normal | zu | aus | denkt | leer | lang
+        "langsam": 0.0}
+AUFTRAEGE = []                 # (pfad, kennung, daten) aller POST
+ANFRAGEN = []                  # Pfade aller GET
+ZUSTAND = {"termine": [], "claude": None, "denkt_bis": 0, "anki": 0, "wlan": 0}
+# Teile einer erfundenen Anmeldeseite, wie der Bote sie liefert (portal.go)
+WLAN = [{"art": "text", "text": "Willkommen im WLAN der Bibliothek", "id": 0},
+        {"art": "text", "text": "Bitte melden Sie sich mit Ihrer Ausweisnummer an. Die Verbindung gilt bis zum Ende des Tages und endet, wenn das Gerät länger als zwei Stunden nicht benutzt wird.", "id": 0},
+        {"art": "feld", "text": "Ausweisnummer", "id": 2}, {"art": "feld", "text": "Passwort", "id": 3, "geheim": True},
+        {"art": "wahl", "text": "Dauer", "id": 4, "wert": "1", "auswahl": ["1 Stunde", "1 Tag"]},
+        {"art": "haken", "text": "Ich akzeptiere die Nutzungsbedingungen.", "id": 5}, {"art": "knopf", "text": "Anmelden", "id": 0},
+        {"art": "link", "text": "Nutzungsbedingungen", "id": 1}]
+
+
+def wlan(fall):
+    if fall in ("leer", "fertig"): return 200, {"stand": "offen", "name": "Lesesaal"}
+    if fall == "fehler": return 502, {"fehler": "Diese Anmeldeseite lässt sich hier nicht öffnen."}
+    return 200, {"stand": "anmelden", "name": "Lesesaal", "titel": "Anmeldung", "teile": WLAN}
+
+
+def setze(**kw):
+    LAGE.update(kw)
+    ZUSTAND.update(termine=[], claude=None, denkt_bis=0, anki=0)
+    del AUFTRAEGE[:]
+    del ANFRAGEN[:]
+
+
+def tag(d): return d.strftime("%Y-%m-%d")
+
+
+def kalender(von, bis):
+    fall = LAGE["fall"]
+    mo = datetime.date.fromisoformat(von)
+    T = lambda n: tag(mo + datetime.timedelta(days=n))
+    namen = ["Privat", "Uni", "Verein"]
+    if fall == "leer":
+        return {"stand": "2026-12-22T16:31", "termine": [], "fehler": [], "kalender": namen}
+    heute_mo = datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday())
+    t = []
+    def e(n, a, b, titel, kal, ort="", notiz=""):
+        t.append({"titel": titel, "ort": ort, "notiz": notiz, "kalender": kal, "von": f"{T(n)}T{a}", "bis": f"{T(n)}T{b}", "ganz": False})
+    def g(n, m, titel, kal):
+        t.append({"titel": titel, "ort": "", "notiz": "", "kalender": kal, "von": T(n), "bis": T(m), "ganz": True})
+    if mo != heute_mo:
+        e(1, "09:00", "10:30", "Persischunterricht", "Privat", "Sprachenzentrum, Raum 2.14")
+        e(3, "18:00", "19:30", "Chorprobe", "Verein")
+        g(4, 6, "Tagung Kodikologie", "Uni")
+    else:
+        g(1, 1, "Abgabe Abstract", "Uni")
+        g(3, 3, "Heiligabend", "Privat"); g(4, 4, "1. Feiertag", "Privat"); g(5, 5, "2. Feiertag", "Privat")
+        e(0, "10:15", "11:45", "Seminar Handschriftenkunde", "Uni", "Bibliotheca Albertina, Vortragssaal", "Referat Gruppe 3: Wasserzeichen. Folien bis Sonntag schicken.")
+        e(0, "14:00", "15:30", "Sprechstunde Lektorat", "Privat")
+        e(0, "19:30", "21:30", "Chorprobe Weihnachtsoratorium", "Verein", "Peterskirche")
+        e(1, "09:00", "10:30", "Persischunterricht", "Privat", "Sprachenzentrum, Raum 2.14", "Lektion 12, Verben der Bewegung")
+        e(1, "13:00", "14:00", "Mittagessen Arbeitsgruppe", "Uni")
+        e(1, "16:30", "17:15", "Fernleihe abholen, Lesesaal", "Uni")
+        e(1, "19:00", "20:30", "Vorstandssitzung", "Verein")
+        e(2, "11:00", "12:30", "Redaktionskonferenz Zeitschrift", "Uni")
+        e(2, "18:00", "19:00", "Generalprobe", "Verein")
+        e(3, "16:00", "17:00", "Weihnachtskonzert", "Verein")
+        e(5, "15:00", "17:00", "Familienkaffee", "Privat")
+        e(6, "11:00", "13:00", "Schreibwerkstatt Jahresrückblick", "Verein")
+        e(6, "20:15", "22:00", "Kino", "Privat")
+    fehler = []
+    if fall == "voll" and mo == heute_mo:
+        namen = ["Privat", "Uni", "Verein", "Familie", "Feiertage", "Müll"]
+        g(2, 8, "Bibliothek geschlossen (Feiertage)", "Familie"); g(-2, 2, "Besuch", "Privat")
+        for i, (a, b, titel, kal) in enumerate([
+                ("07:30", "08:00", "Zahnarzt", "Familie"), ("08:15", "08:45", "Kita bringen", "Familie"),
+                ("11:00", "11:30", "Telefonat Verlag wegen der Druckfahnen und des Registers", "Uni"),
+                ("12:00", "12:30", "Bibliotheksausweis verlängern", "Uni"), ("15:00", "15:30", "Paket abholen", "Privat"),
+                ("17:30", "18:30", "Donaudampfschifffahrtsgesellschaftskapitänsstammtisch", "Verein"),
+                ("21:00", "22:00", "شب یلدا با خانواده", "Familie")]):
+            e(1, a, b, titel, kal, "Lesesaal" if i % 2 else "")
+        g(0, 0, "Restmüll", "Müll"); g(1, 1, "Wintersonnenwende", "Feiertage"); g(0, 6, "Schulferien", "Familie")
+        t.append({"titel": "Nachtzug nach Wien", "kalender": "Privat", "von": f"{T(4)}T22:10", "bis": f"{T(5)}T07:05", "ganz": False})
+        t.append({"titel": "", "kalender": "Unbekannt", "von": f"{T(6)}T08:00", "bis": f"{T(6)}T08:30", "ganz": False})
+        fehler = ["Müll"]
+    t += ZUSTAND["termine"]
+    t = [x for x in t if x["von"][:10] <= bis and x["bis"][:10] >= von]
+    t.sort(key=lambda x: (not x["ganz"], x["von"]))
+    return {"stand": "2026-12-22T16:31", "termine": t, "fehler": fehler, "kalender": namen}
+
+
+MAILS = [
+    ("m1", "Uni", "Universitätsbibliothek", "fernleihe@ub.example", "Ihre Fernleihe ist eingetroffen", "T15:48", True, True),
+    ("m2", "Privat", "Narges", "narges@post.example", "سلام، برنامهٔ شب یلدا", "T14:02", True, False),
+    ("m3", "Uni", "Prof. Dr. Henriette Albrecht-Wiesengrund", "albrecht@uni.example", "Rückmeldung zu Ihrem Abstract für die Tagung „Schrift und Überlieferung im östlichen Mittelmeerraum“, bitte bis Freitag", "T11:20", True, True),
+    ("m4", "Verein", "Chor Peterskirche", "vorstand@chor.example", "Aufstellung Weihnachtskonzert", "T09:05", False, True),
+    ("m5", "Privat", "Deutsche Bahn", "buchung@bahn.example", "Ihre Buchung: Berlin Hbf – Wien Hbf", "-1T18:40", False, True),
+    ("m6", "Uni", "Lektorat Wissenschaftsverlag", "lektorat@verlag.example", "Druckfahnen Kapitel 3", "-1T16:12", False, True),
+    ("m7", "Privat", "", "noreply@stadtwerke.example", "Ihre Jahresabrechnung liegt bereit", "-1T08:30", False, False),
+    ("m8", "Verein", "Jonas Richter", "jonas@chor.example", "Re: Noten für Sonntag", "-2T21:15", False, False),
+    ("m9", "Uni", "Sekretariat Institut", "sekretariat@uni.example", "Raumänderung Seminar am 11. Januar", "-2T10:00", False, False),
+]
+
+
+def post_liste(seite, ordner="eingang"):
+    fall = LAGE["fall"]
+    if fall == "leer":
+        return {"stand": "2026-12-22T16:31", "mails": [], "seiten": 1, "fehler": []}
+    heute = datetime.date.today()
+    def zeit(z):
+        n, uhr = z.split("T")
+        return tag(heute + datetime.timedelta(days=int(n or 0))) + "T" + uhr
+    mails = []
+    for i, (id, konto, von, adr, betr, z, neu, anh) in enumerate(MAILS):
+        if seite > 1:
+            id, neu, betr, z = f"{id}-{seite}", False, f"{betr} ({seite})", f"-{seite * 3 + i // 3}T12:00"
+        mails.append({"id": id, "konto": konto, "von": von, "adresse": adr, "betreff": betr, "zeit": zeit(z), "neu": neu, "anhang": anh})
+    if seite == 3:
+        mails = mails[:4]
+    fort = {a[2]["id"] for a in AUFTRAEGE if a[0] == "/z/post/verschieben"}
+    mails = [m for m in mails if m["id"] not in fort]
+    if ordner != "eingang":
+        return {"stand": "2026-12-22T16:31", "mails": [m | {"id": m["id"] + "-" + ordner} for m in mails[4:7]], "seiten": 1, "fehler": []}
+    return {"stand": "2026-12-22T16:31", "mails": mails, "seiten": 3, "fehler": ["Verein"] if fall == "voll" else []}
+
+
+def post_mail(id):
+    basis = id.split("-")[0]
+    m = next((x for x in MAILS if x[0] == basis), MAILS[0])
+    heute = tag(datetime.date.today())
+    o = {"id": id, "konto": m[1], "von": m[2], "adresse": m[3], "an": "robin@post.example", "betreff": m[4], "zeit": heute + "T15:48",
+         "absaetze": [], "frueher": [], "anhaenge": []}
+    if basis == "m2":
+        o["absaetze"] = [{"text": "سلام عزیزم،", "rtl": True},
+                         {"text": "برای شب یلدا همه ساعت هشت خانهٔ مادربزرگ جمع می‌شویم. لطفاً انار و آجیل را فراموش نکن. کتاب حافظ را هم بیاور تا فال بگیریم.", "rtl": True},
+                         {"text": "Der Zug kommt um 18:42 an, Gleis 7.", "rtl": False},
+                         {"text": "می‌بوسمت", "rtl": True}]
+    elif basis == "m3":
+        text = ("vielen Dank für die Einreichung. Das Programmkomitee hat Ihr Abstract mit Interesse gelesen und bittet um zwei kleine Präzisierungen, "
+                "bevor wir es in das gedruckte Programm aufnehmen.")
+        o["absaetze"] = [{"text": "Sehr geehrter Herr Kollege,", "rtl": False}, {"text": text, "rtl": False}] + [
+            {"text": f"{n}. " + s, "rtl": False} for n, s in enumerate([
+                "Im zweiten Absatz schreiben Sie, die Handschrift stamme aus dem Besitz des Klosters. Der Aufsatz von 1987, auf den Sie sich stützen, formuliert das deutlich vorsichtiger. Könnten Sie die Stelle angleichen oder eine weitere Quelle nennen?",
+                "Die Datierung „um 1340“ wirkt ohne Hinweis auf das Wasserzeichen etwas unvermittelt. Ein halber Satz dazu würde genügen.",
+                "Bitte prüfen Sie die Schreibung der Signatur; in unserem Verzeichnis steht Ms. or. fol. 3127, bei Ihnen 3172.",
+                "Für das Programmheft benötigen wir außerdem eine Kurzbiographie von höchstens 600 Zeichen sowie die Angabe, ob Sie einen Projektor benötigen.",
+                "Die Tagungsgebühr entfällt für Vortragende. Reisekosten können wir bis zu einer Höhe von 250 Euro gegen Belege erstatten; das Formular dazu hängt an.",
+                "Sollten Sie Ihren Vortrag lieber am Freitagvormittag halten wollen, geben Sie uns bitte bis zum Jahresende Bescheid, danach steht die Reihenfolge fest."], 1)] + [
+            {"text": "Mit den besten Grüßen und guten Wünschen für die Feiertage\nHenriette Albrecht-Wiesengrund", "rtl": False}]
+        o["frueher"] = [{"text": "Sehr geehrte Frau Professor Albrecht-Wiesengrund, anbei sende ich Ihnen mein Abstract für die Tagung im März. Über eine kurze Rückmeldung würde ich mich freuen.", "rtl": False},
+                        {"text": "Mit freundlichen Grüßen", "rtl": False}]
+        o["anhaenge"] = [{"nr": 1, "name": "Reisekostenformular_Tagung_Schrift_und_Ueberlieferung_2027_final.docx", "art": "Word", "groesse": 48211, "seiten": 2},
+                         {"nr": 2, "name": "Programmentwurf.pdf", "art": "PDF", "groesse": 310224, "seiten": 6},
+                         {"nr": 3, "name": "Lageplan.jpg", "art": "Bild", "groesse": 2411724, "seiten": 0}]
+    elif basis == "m7":
+        del o["von"]; o["absaetze"] = [{"text": "Ihre Jahresabrechnung 2026 steht im Kundenportal bereit.", "rtl": False}]
+        del o["anhaenge"]
+    else:
+        o["absaetze"] = [{"text": "Guten Tag,", "rtl": False},
+                         {"text": "der bestellte Band liegt ab morgen im Lesesaal für Sie bereit. Er darf nicht außer Haus gegeben werden. Das gewünschte Kapitel haben wir für Sie gescannt und dieser Nachricht beigefügt.", "rtl": False},
+                         {"text": "Die Leihfrist beträgt vier Wochen. Eine Verlängerung ist einmal möglich, wenn keine Vormerkung vorliegt.", "rtl": False},
+                         {"text": "Mit freundlichen Grüßen\nIhre Fernleihstelle", "rtl": False}]
+        o["frueher"] = [{"text": "Ich bitte um Bereitstellung des Bandes Ms. or. fol. 3127 sowie um einen Scan von Kapitel 3.", "rtl": False}]
+        o["anhaenge"] = [{"nr": 1, "name": "Kapitel 3, Scan.pdf", "art": "PDF", "groesse": 5242880, "seiten": 24},
+                         {"nr": 2, "name": "Leihschein.docx", "art": "Word", "groesse": 20480, "seiten": 1}]
+    return o
+
+
+def claude():
+    import time
+    art = LAGE["claude"]
+    if ZUSTAND["claude"] is None:
+        v = [] if art == "leer" else [
+            {"wer": "ich", "text": "Stimmt der zweite Absatz mit dem Aufsatz überein?", "rtl": False},
+            {"wer": "claude", "text": "Fast. Der Aufsatz spricht auf S. 12 von einer Vermutung, dein Satz macht daraus eine Tatsache.", "rtl": False},
+            {"wer": "claude", "aenderung": {"id": "a1", "alt": "Die Handschrift stammt aus dem Besitz des Klosters.", "neu": "Die Handschrift stammt vermutlich aus dem Besitz des Klosters.", "stand": "offen"}},
+        ]
+        if art == "lang":
+            v = [{"wer": "ich", "text": "Was heißt «دانشگاه» und wie spricht man es aus?", "rtl": False},
+                 {"wer": "claude", "text": "دانشگاه (dānešgāh) heißt Universität, wörtlich „Ort des Wissens“: دانش (Wissen) + گاه (Ort).", "rtl": False},
+                 {"wer": "ich", "text": "این جمله درست است؟ من دیروز به کتابخانه رفتم.", "rtl": True},
+                 {"wer": "claude", "text": "بله، جمله درست است.", "rtl": True},
+                 {"wer": "claude", "aenderung": {"id": "a0", "alt": "Das Wasserzeichen ist ein Ochsenkopf.", "neu": "Das Wasserzeichen zeigt einen Ochsenkopf mit Stange.", "stand": "ja"}},
+                 {"wer": "ich", "text": "Fasse mir bitte den dritten Abschnitt in drei Sätzen zusammen und sag, wo die Argumentation am schwächsten ist. Ich habe den Eindruck, dass der Übergang zur Datierung nicht trägt.", "rtl": False},
+                 {"wer": "claude", "text": "Der Abschnitt beschreibt zuerst den Einband, dann die Lagenstruktur und schließt mit der Datierung über das Wasserzeichen.\n\nAm schwächsten ist der Übergang: Du schließt von einem einzelnen Wasserzeichen auf die ganze Handschrift, obwohl du zwei Absätze vorher zeigst, dass die Lagen 4 bis 6 später eingefügt wurden. Für diese Lagen bräuchtest du einen eigenen Beleg oder eine Einschränkung.\n\nAußerdem fehlt bei der Angabe „um 1340“ der Verweis auf das Repertorium.", "rtl": False},
+                 {"wer": "claude", "aenderung": {"id": "a9", "alt": "Die Datierung ergibt sich aus dem Wasserzeichen.", "neu": "Die Datierung der Lagen 1 bis 3 ergibt sich aus dem Wasserzeichen.", "stand": "nein"}},
+                 ] + v
+        ZUSTAND["claude"] = v
+    v = ZUSTAND["claude"]
+    denkt = art == "denkt" or time.time() < ZUSTAND["denkt_bis"]
+    if ZUSTAND["denkt_bis"] and not denkt:
+        ZUSTAND["denkt_bis"] = 0
+        v.append({"wer": "claude", "text": "Ja, so stimmt es mit dem Aufsatz überein.", "rtl": False})
+    return {"verlauf": v, "denkt": denkt, "frei": 0 if art == "aus" else 42, "zu": art in ("zu", "aus")}
+
+
+DOKUMENTE = [{"id": f"d{i}", "name": n, "ordner": o, "geaendert": g} for i, (n, o, g) in enumerate([
+    ("Abstract Tagung", "Uni", "2026-12-22T14:10"), ("Kapitel 3, Fassung B", "Dissertation", "2026-12-21T22:40"),
+    ("Tagebuch", "", "2026-12-21T07:15"), ("Vortrag Kodikologie", "Uni", "2026-12-19T10:00"),
+    ("یادداشت‌های فارسی", "Persisch", "2026-12-18T09:30"), ("Einleitung", "Dissertation", "2026-12-15T18:05"),
+    ("Exposé Stipendium, lange Fassung mit Literaturverzeichnis und Zeitplan", "Uni/Anträge/2027", "2026-12-12T11:11"),
+    ("Brief an Oma", "Privat", "2026-12-10T20:00"), ("Rezension", "Uni", "2026-12-02T16:45"),
+    ("Leseliste", "", "2026-11-30T08:00"), ("Protokoll Vorstand", "Verein", "2026-11-28T21:30"), ("Notizen Archivreise", "Dissertation", "2026-11-20T13:00")])]
+
+KARTEN = [
+    {"id": 1, "frage": [{"text": "کِتابخانه", "rtl": True, "gross": True}, {"text": "کِتابخانه اِمروز بَسته اَست.", "rtl": True, "gross": False}],
+     "antwort": [{"text": "die Bibliothek", "rtl": False, "gross": True}, {"text": "Die Bibliothek ist heute geschlossen.", "rtl": False, "gross": False}],
+     "stufen": ["1 Min.", "10 Min.", "2 T.", "4 T."]},
+    {"id": 2, "frage": [{"text": "der Granatapfel", "rtl": False, "gross": True}],
+     "antwort": [{"text": "اَنار", "rtl": True, "gross": True}, {"text": "شَبِ یَلدا اَنار می‌خوریم.", "rtl": True, "gross": False}, {"text": "In der Yalda-Nacht essen wir Granatäpfel.", "rtl": False, "gross": False}],
+     "stufen": ["1 Min.", "6 Min.", "10 Min.", "4 T."]},
+    {"id": 3, "frage": [{"text": "دانِشگاه", "rtl": True, "gross": True}],
+     "antwort": [{"text": "die Universität", "rtl": False, "gross": True}], "stufen": ["10 Min.", "3 T.", "8 T.", "15 T."]},
+    {"id": 4, "frage": [{"text": "خُداحافِظ", "rtl": True, "gross": True}, {"text": "خُداحافِظ، تا فَردا!", "rtl": True, "gross": False}],
+     "antwort": [{"text": "auf Wiedersehen", "rtl": False, "gross": True}, {"text": "Auf Wiedersehen, bis morgen!", "rtl": False, "gross": False}],
+     "stufen": ["10 Min.", "1 T.", "3 T.", "6 T."]},
+    {"id": 5, "frage": [{"text": "Übersetze: Ich habe gestern in der Bibliothek ein sehr altes Buch über die Geschichte der persischen Dichtung gelesen.", "rtl": False, "gross": False}],
+     "antwort": [{"text": "مَن دیروز دَر کِتابخانه یِک کِتابِ خِیلی قَدیمی دَربارهٔ تاریخِ شِعرِ فارسی خواندَم.", "rtl": True, "gross": True}],
+     "stufen": ["1 Min.", "10 Min.", "2 T.", "4 T."]},
+]
+
+
+def anki_stapel():
+    if LAGE["fall"] == "leer":
+        return {"stapel": [], "stand": "2026-12-22T08:00"}
+    return {"stapel": [{"id": 1, "name": "Persisch", "kurz": "Persisch", "ebene": 0, "kinder": True, "zu": False, "neu": 12, "lernen": 3, "wiederholen": 142},
+                       {"id": 2, "name": "Persisch::Verben", "kurz": "Verben", "ebene": 1, "kinder": False, "zu": False, "neu": 0, "lernen": 0, "wiederholen": 31},
+                       {"id": 3, "name": "Paläographie, Abkürzungen", "neu": 5, "lernen": 0, "wiederholen": 0},
+                       {"id": 4, "name": "واژگان", "neu": 0, "lernen": 0, "wiederholen": 0}], "stand": "2026-12-22T08:00"}
+
+
+def anki_karten(stapel):
+    if stapel == "4" or LAGE["fall"] == "leer":
+        return {"stapel": stapel, "karten": [], "rest": 0}
+    k = KARTEN[ZUSTAND["anki"]:]
+    return {"stapel": stapel, "karten": k, "rest": len(k)}
+
+
+TEXTE = [("Berg 2001 Ismaili Poetry in Tajik Badakhshan: A Safavid Connection", "Tadschikische Literatur", "läuft"),
+         ("Hanaway 1989 Blood and Wine: Sacrifice and Celebration in Manūchihrī’s Wine Poetry", "Moderne persische Lyrik", "offen"),
+         ("فرخزاد ۱۳۴۳ تولدی دیگر", "Moderne persische Lyrik", "offen")] + [
+         (f"Muster {1990 + i} Beispieltitel Nummer {i}", "Übersetzungstheorie", "gelesen" if i > 15 else "offen") for i in range(22)]
+
+
+def antwort_get(pfad, q):
+    """-> (status, objekt)"""
+    fall = LAGE["fall"]
+    if fall == "einrichten":
+        return 409, {"fehler": "In Home Assistant noch nicht eingerichtet", "einrichten": True}
+    if fall == "fehler":
+        return 500, {"fehler": "Die Zentrale meldet einen Fehler"}
+    if pfad == "kalender": return 200, kalender(q.get("von", ["2026-12-21"])[0], q.get("bis", ["2026-12-27"])[0])
+    if pfad == "post": return 200, post_liste(int(q.get("seite", ["1"])[0]), q.get("ordner", ["eingang"])[0])
+    if pfad == "post/mail": return 200, post_mail(q.get("id", ["m1"])[0])
+    if pfad == "claude": return 200, claude()
+    if pfad == "anki": return 200, anki_stapel()
+    if pfad == "anki/karten": return 200, anki_karten(q.get("stapel", ["1"])[0])
+    if pfad == "bereiche": return 200, {"kalender": True, "post": True, "claude": True, "anki": True}
+    if pfad == "fachtexte":
+        if fall == "leer": return 200, {"texte": []}
+        return 200, {"texte": [{"id": f"t{i}", "titel": t, "gruppe": g, "stand": s, "art": "pdf", "groesse": 1400000 * (i + 1)} for i, (t, g, s) in enumerate(TEXTE)]}
+    return 404, {"fehler": "Unbekannt"}
+
+
+class Bote(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a): pass
+
+    def aus(self, status, o=None, kopf=None):
+        daten = b"" if o is None else json.dumps(o, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(daten)))
+        for k, v in (kopf or {}).items(): self.send_header(k, v)
+        try:
+            self.end_headers()
+            self.wfile.write(daten)
+        except OSError:
+            pass                    # die Seite hat die Abfrage abgebrochen
+
+    def do_GET(self):
+        import time
+        u = urlparse(self.path); q = parse_qs(u.query); p = u.path
+        if p == "/_lage":
+            setze(**{k: (v[0] not in ("0", "false") if k in ("netz", "vorrat") else v[0]) for k, v in q.items()})
+            return self.aus(200, LAGE)
+        ANFRAGEN.append(self.path)
+        if LAGE["langsam"]: time.sleep(float(LAGE["langsam"]))
+        if p == "/stand": return self.aus(200, {"netz": LAGE["netz"], "wartet": 0})
+        if p == "/wlan/seite": return self.aus(*wlan(LAGE["fall"]))
+        if p == "/fachtexte/geladen": return self.aus(200, ["Muster 1991 Beispieltitel Nummer 1"])
+        if p == "/dokumente": return self.aus(200, [] if LAGE["fall"] == "leer" else DOKUMENTE)
+        if p.startswith("/vorrat/"):
+            if not LAGE["vorrat"] or LAGE["fall"] in ("einrichten", "fehler"): return self.aus(204)
+            s, o = antwort_get(p[8:], q)
+            return self.aus(s, o, {"X-Stand": "2026-12-22T16:31"})
+        if p.startswith("/z/"):
+            if not LAGE["netz"]: return self.aus(503, {"fehler": "Zentrale nicht erreichbar"})
+            return self.aus(*antwort_get(p[3:], q))
+        self.aus(404, {"fehler": "Unbekannt"})
+
+    def do_POST(self):
+        import time
+        n = int(self.headers.get("Content-Length") or 0)
+        try: d = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError: d = {}
+        p = urlparse(self.path).path
+        AUFTRAEGE.append((p, self.headers.get("X-Kennung"), d))
+        if LAGE["langsam"]: time.sleep(float(LAGE["langsam"]))
+        if not self.headers.get("X-Kennung"): return self.aus(400, {"fehler": "Kennung fehlt"})
+        if LAGE["fall"] == "einrichten": return self.aus(409, {"fehler": "In Home Assistant noch nicht eingerichtet", "einrichten": True})
+        if not LAGE["netz"]:
+            if p in ("/z/kalender", "/z/post/antwort", "/z/post/gelesen", "/z/post/verschieben", "/z/anki/antwort"): return self.aus(202, {"wartet": True})
+            return self.aus(503, {"fehler": "Zentrale nicht erreichbar"})
+        if p == "/wlan/tat":
+            if d.get("werte", {}).get("3") == "falsch": return self.aus(502, {"fehler": "Die Anmeldeseite antwortet nicht."})
+            return self.aus(*wlan("fertig" if d.get("id") == 0 else "normal"))
+        if p == "/z/kalender":
+            if d.get("kalender") == "Verein": return self.aus(403, {"fehler": "In diesen Kalender darf nicht geschrieben werden"})
+            ZUSTAND["termine"].append({"titel": d.get("titel", ""), "ort": "", "notiz": "", "kalender": d.get("kalender", ""), "von": d["von"], "bis": d["bis"], "ganz": bool(d.get("ganz"))})
+            return self.aus(200, {"ok": True})
+        if p == "/z/post/antwort": return self.aus(200, {"ok": True, "an": "fernleihe@ub.example"})
+        if p == "/claude/frage":
+            if LAGE["claude"] in ("zu", "aus"): return self.aus(409, {"fehler": "Claude ist gerade zu"})
+            claude(); ZUSTAND["claude"].append({"wer": "ich", "text": d.get("text", ""), "rtl": False}); ZUSTAND["denkt_bis"] = time.time() + 1.0
+            return self.aus(202, {"ok": True})
+        if p in ("/claude/uebernehmen", "/z/claude/ablehnen"):
+            claude()
+            for e in ZUSTAND["claude"]:
+                if e.get("aenderung", {}).get("id") == d.get("aenderung"): e["aenderung"]["stand"] = "ja" if p == "/claude/uebernehmen" else "nein"
+            return self.aus(200, {"ok": True})
+        if p == "/z/claude/neu": ZUSTAND["claude"] = []; return self.aus(200, {"ok": True})
+        if p == "/z/anki/antwort": ZUSTAND["anki"] += 1; return self.aus(200, {"ok": True})
+        if p == "/z/anki/zurueck": ZUSTAND["anki"] = max(0, ZUSTAND["anki"] - 1); return self.aus(200, {"ok": True})
+        if p == "/z/anki/klappen": return self.aus(200, {"ok": True})
+        if p == "/z/anki/abgleich":
+            if LAGE["fall"] == "voll": return self.aus(409, {"fehler": "Voller Abgleich nötig, bitte am Rechner"})
+            return self.aus(200, {"ok": True, "stand": "2026-12-22T16:40"})
+        if p == "/fachtexte/laden":
+            if d.get("id") == "t2": return self.aus(404, {"fehler": "Diesen Text gibt es nicht mehr."})
+            return self.aus(200, {"ok": True, "datei": "/tmp/x.pdf", "ordner": "o", "name": d.get("titel")})
+        if p == "/ablegen": return self.aus(200, {"ok": True})
+        self.aus(200, {"ok": True})
+
+
+def starte(port=8877):
+    s = ThreadingHTTPServer(("127.0.0.1", port), Bote)
+    s.daemon_threads = True
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+
+if __name__ == "__main__":
+    print("Attrappe auf http://127.0.0.1:8877")
+    ThreadingHTTPServer(("127.0.0.1", 8877), Bote).serve_forever()
