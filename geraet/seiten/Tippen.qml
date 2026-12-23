@@ -42,6 +42,8 @@ FocusScope {
     function hole() {
         netz.hole("/tippen", function(s, o) {
             if (hat || (s === 0 && !netz.aktiv)) return
+            // Der Bote startet gerade neu: nicht mit einem leeren Stand beginnen, der den gespeicherten überschriebe
+            if (s !== 200) { nochmal.restart(); return }
             hat = true
             const n = neuerStand()
             if (s === 200 && o) for (const k in n) if (o[k] !== undefined) n[k] = o[k]
@@ -50,6 +52,7 @@ FocusScope {
             beginne(n.sprache, n[n.sprache].lektion)
         }, 4000)
     }
+    Timer { id: nochmal; interval: 3000; onTriggered: if (tp.aktiv && !tp.hat) tp.hole() }
     function merke() {
         if (!hat) return
         stand.sprache = sprache

@@ -67,6 +67,9 @@ FocusScope {
     // Spicker und Bildschirmtastatur zugleich ließen keinen Platz: wer ins Feld tippt, will die Tastatur
     Timer { running: folio.tastatur > 0 && dasPersisch.spicker; interval: 400; onTriggered: dasPersisch.spicker = false }
     Netz { id: dasNetz; objectName: "netz"; aktiv: folio.aktiv }
+    // Wer lange an einer Mail oder Frage tippt, fragt den Boten nicht: ohne dieses Lebenszeichen hielte der Abgleich
+    // am Mac das Gerät für unbenutzt, startete xochitl neu und der Entwurf wäre weg.
+    Timer { running: folio.aktiv; repeat: true; interval: 120000; onTriggered: dasNetz.hole("/stand", function() {}, 3000) }
     Persisch { id: dasPersisch; objectName: "persisch"; stil: derStil; netz: dasNetz }
 
     FocusScope {
@@ -167,7 +170,7 @@ FocusScope {
     property bool sperre: false           // nimmt der Seite den laufenden Druck ab, sonst blätterte sie beim Loslassen
     function schlageNach(x, y) {
         // In Listen wählt der lange Druck aus oder öffnet, nachgeschlagen wird im Gelesenen
-        for (const l of seiten.children) if (l.visible && l.item && ["liste", "archiv", "dokumente"].indexOf(l.item.ansicht) >= 0) return
+        for (const l of seiten.children) if (l.visible && l.item && ["liste", "archiv", "dokumente", "suche", "inhalt"].indexOf(l.item.ansicht) >= 0) return
         const f = textBei(seiten, x, y)
         if (!f) return
         const t = f.text
@@ -213,6 +216,7 @@ FocusScope {
     Nachschlag {
         id: nachschlag
         objectName: "nachschlag"
+        dokument: ""
         anchors.fill: parent
         stil: derStil
         netz: dasNetz

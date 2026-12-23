@@ -206,11 +206,12 @@ type absage struct {
 }
 
 type schlange struct {
-	mu     sync.Mutex
-	datei  string
-	liste  []wartend
-	glocke chan struct{}
-	senden func(context.Context, wartend) (int, []byte, error)
+	mu        sync.Mutex
+	datei     string
+	liste     []wartend
+	glocke    chan struct{}
+	unterwegs string // Kennung des Auftrags, den leere() gerade sendet
+	senden    func(context.Context, wartend) (int, []byte, error)
 }
 
 func neueSchlange(datei string, senden func(context.Context, wartend) (int, []byte, error)) *schlange {
@@ -264,17 +265,39 @@ func (s *schlange) lauf() {
 }
 
 func (s *schlange) leere() {
+	// Antwortet die Zentrale, aber ihr Ziel fällt aus (502: ein Mailkonto, Home Assistant), bleiben die Aufträge
+	// dieses Bereichs in ihrer Reihenfolge liegen und die der anderen Bereiche gehen trotzdem hinaus.
+	// Ist die Zentrale selbst nicht da, endet die Runde.
+	liegen, gestoert := 0, map[string]bool{}
 	for {
 		s.mu.Lock()
-		if len(s.liste) == 0 {
+		for liegen < len(s.liste) && gestoert[bereich(s.liste[liegen].Pfad)] {
+			liegen++
+		}
+		if liegen >= len(s.liste) {
+			s.unterwegs = ""
 			s.mu.Unlock()
 			return
 		}
-		w := s.liste[0]
+		w := s.liste[liegen]
+		s.unterwegs = w.Kennung
 		s.mu.Unlock()
 		st, a, err := s.senden(context.Background(), w)
-		if err != nil || voruebergehend(st, a) || st == 401 {
+		if err != nil || st == 401 {
+			s.mu.Lock()
+			s.unterwegs = ""
+			s.mu.Unlock()
 			return
+		}
+		if voruebergehend(st, a) {
+			if st != 502 {
+				s.mu.Lock()
+				s.unterwegs = ""
+				s.mu.Unlock()
+				return
+			}
+			gestoert[bereich(w.Pfad)] = true
+			continue
 		}
 		if st >= 400 {
 			log.Printf("Auftrag %s abgelehnt: %d", w.Pfad, st)
@@ -285,10 +308,36 @@ func (s *schlange) leere() {
 			os.Remove(w.Datei)
 		}
 		s.mu.Lock()
-		s.liste = s.liste[1:]
+		s.liste = append(s.liste[:liegen:liegen], s.liste[liegen+1:]...)
 		s.merke()
 		s.mu.Unlock()
 	}
+}
+
+func bereich(pfad string) string {
+	b, _, _ := strings.Cut(pfad, "/")
+	return b
+}
+
+// nimmLetzte streicht den jüngsten wartenden Auftrag mit einem dieser Pfade, wenn er nicht gerade unterwegs ist.
+// hat: es wartet überhaupt einer.
+func (s *schlange) nimmLetzte(pfade ...string) (weg, hat bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.liste) - 1; i >= 0; i-- {
+		for _, p := range pfade {
+			if s.liste[i].Pfad != p {
+				continue
+			}
+			if s.liste[i].Kennung == s.unterwegs {
+				return false, true
+			}
+			s.liste = append(s.liste[:i:i], s.liste[i+1:]...)
+			s.merke()
+			return true, true
+		}
+	}
+	return false, false
 }
 
 // Abgelehnte Aufträge (etwa eine Mailantwort) gehen nicht verloren.

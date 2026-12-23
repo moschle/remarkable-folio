@@ -61,13 +61,14 @@ FocusScope {
             const id = chats[sel] ? chats[sel].id : ""
             alle = o.chats || []
             const i = chats.findIndex(function(c) { return c.id === id })
-            sel = i >= 0 && ansicht === "chat" ? i : Math.min(sel, Math.max(0, chats.length - 1))
+            sel = i >= 0 ? i : Math.min(sel, Math.max(0, chats.length - 1))      // der Balken bleibt am Chat, auch wenn die Liste umsortiert
             hat = true
             if (live) version = o.version || 0
         }, function(l, s) {
             lage = l
             satz = s
             if (l === "") warte()
+            else if (l !== "einrichten") spaeter.restart()      // nach einem Ausfall von selbst wieder versuchen
         })
     }
     // Eine Abfrage bleibt offen, bis sich etwas ändert; nur solange die Seite zu sehen ist
@@ -114,7 +115,7 @@ FocusScope {
                 // Lücke vermeiden: was aus der neuesten Seite herausrutscht, gehört jetzt zum Früheren
                 const da = {}
                 for (const m of o.nachrichten) da[m.id] = true
-                frueher = frueher.concat(verlauf.filter(function(m) { return !da[m.id] }))
+                frueher = frueher.concat(verlauf.filter(function(m) { return !da[m.id] && m.id !== "neu" }))
             }
             blatt.amEnde = amSchluss
             verlauf = o.nachrichten || []
@@ -230,8 +231,8 @@ FocusScope {
             neben: na.lage === "fehler" ? na.satz : ""
             lage: na.lage === "laden" || na.lage === "einrichten" ? "" : na.lage
             gewaehlt: na.sucht ? "suche" : ""
-            taten: [{ s: "lens", n: "suche" }, { s: "chevron_left", n: "vor", aus: na.seite <= 0 }, { s: "chevron_right", n: "nach", aus: na.seite >= na.seiten - 1 }]
-            onTat: function(n) { if (n === "suche") { if (na.sucht) na.sucheZu(); else na.oeffneSuche() } else na.waehle((na.seite + (n === "vor" ? -1 : 1)) * na.je) }
+            taten: [{ s: "lens", n: "suche" }, { s: "chevron_left", n: "vor", aus: na.seite <= 0 }, { s: "chevron_right", n: "nach", aus: na.seite >= na.seiten - 1 }, { s: "rotate", n: "frisch" }]
+            onTat: function(n) { if (n === "frisch") na.frisch(); else if (n === "suche") { if (na.sucht) na.sucheZu(); else na.oeffneSuche() } else na.waehle((na.seite + (n === "vor" ? -1 : 1)) * na.je) }
         }
         Suchzeile {
             id: suchzeile

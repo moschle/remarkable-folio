@@ -1,7 +1,7 @@
 # Folio: Aufbau und Schnittstelle
 
-Ziel: reMarkable 2 (Software 3.29.0.153) mit Type Folio als Hauptgerät. Vier Bereiche als echte Einträge in der
-originalen Seitenleiste: Kalender, Post, Claude, Anki. Texte entstehen nur im Original.
+Ziel: reMarkable 2 (Software 3.29.0.153) mit Type Folio als Hauptgerät. Die Bereiche sind echte Einträge in der
+originalen Seitenleiste: Kalender, Mail, Nachrichten, Claude, Anki, Fachtexte, Lexikon, Tippen. Texte entstehen nur im Original.
 
     Seiten (QML in xochitl)  ->  Bote (Go, auf dem Gerät, 127.0.0.1:8877)  ->  Zentrale (Python, Heimserver, :8788)
 
@@ -20,8 +20,12 @@ Bleibt ein Auftrag ohne Antwort, schickt die Seite denselben Auftrag (Pfad und I
 ## Bote für die Seiten
 GET  /z/<pfad>?...            live von der Zentrale, Antwort wird als Vorrat gespeichert. Zentrale nicht erreichbar: 503.
 GET  /vorrat/<pfad>?...       letzter gespeicherter Stand, sofort; 204 wenn keiner. Kopf X-Stand: Zeitpunkt.
-POST /z/<pfad>                weiterreichen. Ohne Netz: Pfade kalender, post/antwort, post/neu, post/gelesen, post/verschieben, anki/antwort kommen in die
-                              Warteschlange -> 202 {"wartet": true}. Andere -> 503.
+POST /z/<pfad>                weiterreichen. Ohne Netz: Pfade kalender, post/antwort, post/neu, post/gelesen, post/verschieben, anki/antwort,
+                              anki/weglegen, wort/karte kommen in die Warteschlange -> 202 {"wartet": true}. Andere -> 503.
+                              Antwortet die Zentrale mit 502 (ihr Ziel fällt aus), bleiben nur die Aufträge dieses Bereichs liegen
+                              (kalender, post, anki, wort), die anderen gehen weiter hinaus. anki/zurueck streicht zuerst die jüngste
+                              noch wartende Antwort (200), ist sie gerade unterwegs: 409. wort/claude, claude/frage, claude/uebernehmen,
+                              claude/bereit gehen nie über /z (404), nur über die eigenen Routen mit Ordnerprüfung.
 GET  /stand                   {"netz": bool, "wartet": n}
 GET  /wlan                    {"stand": "offen"|"anmelden"|"aus"}, höchstens alle 20 s eine Anfrage ins Netz
 GET  /wlan/seite              {"stand","name","titel","teile":[{"art":"text"|"feld"|"haken"|"wahl"|"knopf"|"link","text","id","geheim","wert","an","auswahl"}]}, die Anmeldeseite von vorn

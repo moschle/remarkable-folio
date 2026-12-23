@@ -305,6 +305,21 @@ func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 	if p == "anki/antwort" || p == "anki/weglegen" {
 		b.vorrat.ohneKarte(d)
 	}
+	// Diese Wege haben eigene Routen, die gesperrte Ordner prüfen
+	if p == "wort/claude" || p == "claude/frage" || p == "claude/uebernehmen" || p == "claude/bereit" {
+		fehler(w, 404, "Nicht gefunden.")
+		return
+	}
+	// Die letzte Antwort wartet noch: dann wird sie hier gestrichen. Die Zentrale nähme sonst die Karte davor zurück.
+	if p == "anki/zurueck" {
+		if weg, hat := b.schlange.nimmLetzte("anki/antwort", "anki/weglegen"); weg {
+			antwort(w, 200, map[string]bool{"ok": true})
+			return
+		} else if hat {
+			fehler(w, 409, "Die Antwort ist schon unterwegs.")
+			return
+		}
+	}
 	b.gibAb(w, r, wartend{Pfad: p, Kennung: kennung(r), Daten: d})
 }
 
@@ -612,6 +627,10 @@ func (b *bote) fachtextLaden(w http.ResponseWriter, r *http.Request) {
 	}
 	if s != 200 {
 		roh(w, s, a)
+		return
+	}
+	if len(a) >= 64<<20 { // weiter() liest höchstens so viel: die Datei wäre abgeschnitten
+		fehler(w, 422, "Dieser Text ist größer als 64 MB.")
 		return
 	}
 	ordner := ""

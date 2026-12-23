@@ -54,7 +54,7 @@ FocusScope {
         netz.lade("claude", bild, function(o, b) { bild = b; setze(o) }, function(l, s) {
             lage = l
             satz = s
-            if (l !== "") denkt = false
+            if (l !== "" && l !== "netz") denkt = false      // ein Aussetzer hält die Uhr nicht an, die Antwort kommt noch
         })
     }
     function setze(o) {
@@ -74,6 +74,7 @@ FocusScope {
     function lege(d, woher) {
         beilage = d
         herkunft = woher
+        blatt.amEnde = true
         ansicht = "gespraech"
         fokus = "eingabe"
     }
@@ -86,6 +87,7 @@ FocusScope {
         t = t.trim()
         if (!t || zu || denkt) return false
         const alt = verlauf
+        hinweis = ""
         blatt.amEnde = true
         verlauf = alt.concat([{ wer: "ich", text: t }, { wer: "claude", text: "…" }])
         bild = "x"                         // nicht noch einmal den alten Vorrat zeigen
@@ -104,11 +106,16 @@ FocusScope {
         }, 400000)
         return true
     }
+    property string hinweis: ""            // warum ein Vorschlag nicht übernommen wurde; lade() räumt ihn nicht weg
+    property bool entscheidet: false
     function entscheide(id, ja) {
+        if (entscheidet) return            // ein Doppeltipp meldete sonst einen Fehler trotz Erfolg
+        entscheidet = true
+        hinweis = ""
         lage = "laden"
         netz.sende(ja ? "/claude/uebernehmen" : "/z/claude/ablehnen", { aenderung: id }, function(s, o) {
-            lage = s === 200 || s === 202 ? "" : s === 0 || s === 503 ? "netz" : "fehler"
-            satz = o && o.fehler ? o.fehler : ""
+            entscheidet = false
+            hinweis = s === 200 || s === 202 ? "" : (o && o.fehler) || "Gerade nicht erreichbar."
             fokus = "eingabe"
             lade()
         }, 120000)
@@ -204,10 +211,16 @@ FocusScope {
             stil: cl.stil
             titel: "Claude"
             eingabe: cl.zu ? null : function() { cl.fokus = "eingabe"; feld.forceActiveFocus() }
-            neben: cl.persisch.satz ? cl.persisch.satz : cl.lage === "fehler" && cl.satz ? cl.satz : (cl.dabei ? cl.dabei.name : "") + (cl.dabei && cl.frei >= 0 && !cl.zu ? "  ·  " : "") + (cl.frei >= 0 && !cl.zu ? cl.frei + " min" : "")
-            lage: cl.lage === "laden" ? (cl.hat ? "" : "wartet") : cl.lage === "einrichten" ? "" : cl.lage
-            taten: [{ s: "document", n: "dok" }, { s: "list", n: "archiv", aus: cl.denkt }, { s: "plus", n: "neu", aus: cl.verlauf.length === 0 }]
-            onTat: function(n) { if (n === "dok") cl.waehleDokument(); else if (n === "archiv") cl.zumArchiv(); else cl.leere() }
+            neben: cl.persisch.satz ? cl.persisch.satz : cl.hinweis ? cl.hinweis : cl.lage === "fehler" && cl.satz ? cl.satz : (cl.dabei ? cl.dabei.name : "") + (cl.dabei && cl.frei >= 0 && !cl.zu ? "  ·  " : "") + (cl.frei >= 0 && !cl.zu ? cl.frei + " min" : "")
+            lage: cl.hinweis ? "fehler" : cl.lage === "laden" ? (cl.hat ? "" : "wartet") : cl.lage === "einrichten" ? "" : cl.lage
+            // Aus dem Lexikon gekommen: der Pfeil führt dorthin zurück, auch ohne Type Folio
+            taten: (cl.herkunft ? [{ s: "arrow_left", n: "zu" }] : []).concat([{ s: "document", n: "dok" }, { s: "list", n: "archiv", aus: cl.denkt }, { s: "plus", n: "neu", aus: cl.verlauf.length === 0 }])
+            onTat: function(n) { if (n === "zu") cl.hinaus(); else if (n === "dok") cl.waehleDokument(); else if (n === "archiv") cl.zumArchiv(); else cl.leere() }
+        }
+        // Unter dem Blatt, damit Haken und Kreuz der Vorschläge darüber bleiben: rechts tippen blättert vor
+        MouseArea {
+            x: blatt.x + 200; y: blatt.y; width: blatt.width - 200; height: blatt.height
+            onClicked: blatt.vor()
         }
         Blatt {
             id: blatt
@@ -217,6 +230,7 @@ FocusScope {
             height: unten.y - y - 28
             abstand: 30
             amEnde: true
+            haftet: true
             Repeater {
                 model: cl.verlauf
                 Item {
@@ -436,6 +450,7 @@ FocusScope {
             else ev.accepted = false
         } else if (k === Qt.Key_Escape) hinaus()
         else if (k === Qt.Key_D && stil.strg(ev)) waehleDokument()
+        else if (k === Qt.Key_F && stil.strg(ev)) { if (!denkt) zumArchiv() }
         else if (zu && (k === Qt.Key_Up || k === Qt.Key_Left)) blatt.zurueck()
         else if (zu && (k === Qt.Key_Down || k === Qt.Key_Right || k === Qt.Key_Space)) blatt.vor()
         else ev.accepted = false

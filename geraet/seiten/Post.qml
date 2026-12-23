@@ -128,6 +128,8 @@ FocusScope {
     function setze(o) {
         mails = (o.mails || []).filter(function(m) { return !weg[m.id] })
         seiten = Math.max(1, o.seiten || 1)
+        // Die letzte Mail der letzten Seite ist weg: nicht auf einer leeren Seite hinter dem Ende stehen bleiben
+        if (seite > seiten) { seite = seiten; sel = 0; Qt.callLater(zeige); return }
         gestoert = o.fehler || []
         hat = true
         if (sel >= mails.length) sel = Math.max(0, mails.length - 1)
@@ -195,8 +197,7 @@ FocusScope {
             }
             for (const id of ids) delete weg[id]
             zeige()
-            lage = s === 0 || s === 503 ? "netz" : "fehler"
-            satz = o && o.fehler ? o.fehler : ""
+            hinweis = o && o.fehler ? o.fehler : "Nicht verschoben"      // lage räumt das Neuladen gleich wieder weg
         })
         mails = mails.filter(function(m) { return ids.indexOf(m.id) < 0 })
         if (sel >= mails.length) sel = Math.max(0, mails.length - 1)
@@ -245,6 +246,8 @@ FocusScope {
         ev.accepted = true
         if (ev.key === Qt.Key_F && stil.strg(ev)) return oeffneSuche()
         if (lenke(ev)) return
+        // Die Suche ist offen, der Cursor steht aber nicht mehr im Feld (nach einem Treffer): Buchstaben tippen weiter
+        if (sucht && stil.taste(ev) !== Qt.Key_Escape && suchzeile.nimm(ev)) return
         switch (stil.taste(ev)) {
         case Qt.Key_Left: blaettere(-1); break
         case Qt.Key_Right: blaettere(1); break
@@ -256,7 +259,8 @@ FocusScope {
         case Qt.Key_R: zeige(); break
         case Qt.Key_G: zeigeOrdner("gesendet"); break
         case Qt.Key_P: zeigeOrdner("papierkorb"); break
-        case Qt.Key_Backspace: case Qt.Key_Delete: if (waehlt) raeume(); else if (mails[sel]) verschiebe([mails[sel].id]); break
+        case Qt.Key_Z: if (verworfen) holeEntwurf(); else if (absage || hinweis) zurAbsage(); break
+        case Qt.Key_Backspace: case Qt.Key_Delete: case Qt.Key_D: if (waehlt) raeume(); else if (mails[sel]) verschiebe([mails[sel].id]); break
         case Qt.Key_Escape:
             if (waehlt) waehleFertig()
             else if (sucht) sucheZu()
@@ -289,7 +293,7 @@ FocusScope {
             eingabe: post.sucht ? suchzeile.fasse : null
             onReiterGetippt: function(n) { post.zeigeOrdner(n) }
             gewaehlt: post.sucht ? "suche" : ""
-            lage: post.lage === "laden" ? (post.hat ? "" : "wartet") : post.lage === "netz" ? "netz" : post.lage === "fehler" && post.hat ? "fehler" : post.versand
+            lage: post.lage === "laden" ? (post.hat ? "" : "wartet") : post.versand === "wartet" ? "wartet" : post.lage === "netz" ? "netz" : post.lage === "fehler" && post.hat ? "fehler" : post.versand
             taten: post.waehlt ? [{ s: "x", n: "fertig" }, { s: post.ordner === "papierkorb" ? "restore" : "trashcan", n: "weg", aus: !post.zahl }, { s: "chevron_left", n: "vor", aus: post.seite <= 1 }, { s: "chevron_right", n: "nach", aus: post.seite >= post.seiten }]
                 : [{ s: "text_edit", n: "neu" }, { s: "lens", n: "suche" }, { s: "checkbox_checked", n: "waehlen", aus: !post.mails.length }, { s: "chevron_left", n: "vor", aus: post.seite <= 1 }, { s: "chevron_right", n: "nach", aus: post.seite >= post.seiten }, { s: "rotate", n: "frisch" }]
             onTat: function(n) {
@@ -458,7 +462,7 @@ FocusScope {
                 ev.accepted = true
                 const k = stil.taste(ev)
                 if (k === Qt.Key_Escape || k === Qt.Key_Backspace) post.ansicht = "liste"
-                else if (k === Qt.Key_Delete) post.verschiebe([post.offen])
+                else if (k === Qt.Key_Delete || k === Qt.Key_D) post.verschiebe([post.offen])      // das Type Folio hat kein Entf
                 else if (k === Qt.Key_Right || k === Qt.Key_Down || k === Qt.Key_Space || k === Qt.Key_PageDown) blatt.vor()
                 else if (k === Qt.Key_Left || k === Qt.Key_Up || k === Qt.Key_PageUp) blatt.zurueck()
                 else if (k === Qt.Key_A) { if (post.mail) post.ansicht = (ev.modifiers & Qt.ShiftModifier) && (mv.m.alle || []).length ? "alle" : "antwort" }
@@ -768,7 +772,7 @@ FocusScope {
                 an: "", betreff: /^\s*(fwd?|wg)\s*:/i.test(m.betreff || "") ? m.betreff : "Fwd: " + (m.betreff || ""), text: "",
                 anhaenge: (m.anhaenge || []).map(function(a) { return { id: "mail:" + a.nr, nr: a.nr, name: a.name, art: "mail", als: a.art, groesse: a.groesse } }) }))
             onVerwirf: function(entwurf) {
-                if (entwurf.an || entwurf.text) post.verworfen = { fach: fach, entwurf: entwurf }
+                if (entwurf.an || entwurf.text || !weiter && (entwurf.betreff || entwurf.anhaenge.length)) post.verworfen = { fach: fach, entwurf: entwurf }
                 delete post.entwuerfe[fach]
                 post.absageWeg(fach)
                 post.ansicht = "liste"

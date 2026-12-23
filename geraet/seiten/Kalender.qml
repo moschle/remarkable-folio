@@ -28,7 +28,13 @@ FocusScope {
     property int offenT: 0
     property int offenE: 0
 
-    onAktivChanged: if (aktiv) { heute = stil.iso(new Date()); zeige(true) }
+    onAktivChanged: {
+        if (!aktiv) return absageGesehen()
+        const h = stil.iso(new Date())
+        // Die Seite bleibt tagelang im Speicher: an einem neuen Tag beginnt sie wieder in der laufenden Woche
+        if (h !== heute) { heute = h; if (ansicht === "woche") { montag = heuteMontag(); selT = -1; selE = -1 } }
+        zeige(true)
+    }
     Component.onCompleted: { baue(null); if (aktiv) zeige(true) }
 
     function heuteMontag() {
@@ -48,17 +54,33 @@ FocusScope {
         return monate[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? " " + d.getFullYear() : "")
     }
 
-    function blaettere(n) { montag = n === 0 ? heuteMontag() : plus(montag, 7 * n); selT = -1; selE = -1; zeige(false) }
+    function blaettere(n) { montag = n === 0 ? heuteMontag() : plus(montag, 7 * n); selT = -1; selE = -1; ziel = null; zeige(false) }
 
-    property string absage: ""            // ein ohne Netz angelegter Termin kam nicht an; steht da, bis neu geladen wird
+    // Ein ohne Netz angelegter Termin kam nicht an: steht da, solange der Kalender offen ist, und liegt als Entwurf
+    // wieder im Formular. Erst beim Verlassen gilt die Meldung als gesehen.
+    property string absage: ""
+    property string absageKennung: ""
     function holeAbsage() {
-        absage = ""
         netz.hole("/abgelehnt", function(s, o) {
             const a = s === 200 && o ? o.find(function(x) { return x.pfad === "kalender" }) : null
-            if (!a) return
-            absage = (a.entwurf && a.entwurf.titel ? a.entwurf.titel + ": " : "") + a.satz
-            netz.sende("/abgelehnt/weg", { kennung: a.kennung })
+            if (!a || a.kennung === absageKennung) return
+            const e = a.entwurf
+            absage = (e && e.titel ? e.titel + ": " : "") + a.satz
+            absageKennung = a.kennung
+            if (!e || !e.titel || !e.von || entwurf) return
+            const ganz = !!e.ganz || e.von.length <= 10
+            const min = function(t) { return +t.substr(11, 2) * 60 + +t.substr(14, 2) }
+            const von = ganz ? -1 : min(e.von)
+            let bis = ganz || !e.bis || e.bis.length <= 10 ? von + 60 : min(e.bis)
+            if (!ganz && bis <= von) bis += 1440
+            entwurf = { titel: e.titel, tag: stil.tag(e.von), von: von, bis: bis, k: Math.max(0, kalender.indexOf(e.kalender)) }
         })
+    }
+    function absageGesehen() {
+        if (!absageKennung) return
+        netz.sende("/abgelehnt/weg", { kennung: absageKennung })
+        absage = ""
+        absageKennung = ""
     }
     function zeige(frisch) {
         const m = stil.iso(montag)
@@ -900,7 +922,7 @@ FocusScope {
             function dreh(n) {
                 ziffern = ""
                 if (f === 1) tag = kal.plus(tag, n)
-                else if (f === 2) setzeVon((von < 0 ? start() - 15 * n : von) + 15 * n)
+                else if (f === 2) { if (von === 0 && n < 0) von = -1; else setzeVon((von < 0 ? start() - 15 * n : von) + 15 * n) }      // unter 00:00 liegt "ganztägig", auch für den Finger
                 else if (f === 3) setzeBis(bis + 15 * n)
                 else if (f === 4 && kal.kalender.length) k = (k + n + kal.kalender.length) % kal.kalender.length
             }
