@@ -17,7 +17,7 @@ FocusScope {
     property int stand: 0                 // zählt Änderungen an werte
     property int lauf: 0
 
-    onAktivChanged: if (aktiv) lade()
+    onAktivChanged: if (aktiv && (!teile.length || lage !== "")) lade()   // Getipptes überlebt Seitenleiste und Schlaf
     Component.onCompleted: if (aktiv) lade()
 
     function lade() {
@@ -140,13 +140,14 @@ FocusScope {
                     readonly property string wert: { wl.stand; return wl.werte[modelData.id] || "" }
                     property alias eingabe: feldLader.item
                     width: spalte.width
-                    height: art === "feld" ? 112 : art === "knopf" ? 88 : art === "wahl" ? wahl.height : Math.max(art === "text" ? 0 : 56, wort.height)
+                    height: art === "feld" ? 126 : art === "knopf" ? 88 : art === "wahl" ? wahl.height : Math.max(art === "text" ? 0 : 88, wort.height)
 
                     Text {
                         id: wort
                         visible: zeile.art === "text" || zeile.art === "link" || zeile.art === "haken"
                         x: zeile.art === "haken" ? 68 : 0
                         width: parent.width - x
+                        y: zeile.art === "text" ? 0 : Math.round((parent.height - height) / 2)
                         text: visible ? zeile.modelData.text : ""
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
@@ -158,6 +159,7 @@ FocusScope {
                     }
                     Rectangle {
                         visible: zeile.art === "haken"
+                        anchors.verticalCenter: parent.verticalCenter
                         width: 44; height: 44
                         border { color: "black"; width: zeile.dran ? 5 : 2 }
                         Image {
@@ -198,7 +200,7 @@ FocusScope {
                                 id: moeglich
                                 required property string modelData
                                 required property int index
-                                width: zeile.width; height: 60
+                                width: zeile.width; height: 88
                                 Rectangle {
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 44; height: 44; radius: 22
@@ -234,7 +236,7 @@ FocusScope {
                         id: feldLader
                         active: zeile.art === "feld"
                         y: 38
-                        width: Math.min(parent.width, 800); height: 66
+                        width: Math.min(parent.width, 800); height: 88
                         sourceComponent: TextInput {
                             verticalAlignment: TextInput.AlignVCenter
                             clip: true

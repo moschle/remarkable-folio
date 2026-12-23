@@ -39,7 +39,14 @@ FocusScope {
     property bool zurueckMoeglich: false
     readonly property var karte: karten[nr] || null
 
-    onAktivChanged: if (aktiv && ansicht === "stapel") lade()
+    onAktivChanged: {
+        if (!aktiv) return
+        if (ansicht === "stapel") lade()
+        else if (!karten.length && deck) hole()
+    }
+    readonly property int je: Math.max(1, Math.floor((height - stil.kopf - stil.fuss) / 112))
+    readonly property int seite: Math.floor(sel / je)
+    readonly property int seiten: Math.max(1, Math.ceil(reihen.length / je))
     Component.onCompleted: if (aktiv) lade()
 
     function lade() {
@@ -62,6 +69,10 @@ FocusScope {
         geklappt = g
         sel = i
         netz.sende("/z/anki/klappen", { stapel: r.s.id, zu: zu })
+    }
+    function blaettere(n) {
+        const s = seite + n
+        if (s >= 0 && s < seiten) sel = s * je
     }
     function links() {
         const r = reihen[sel]
@@ -160,6 +171,8 @@ FocusScope {
             else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) oeffne(sel)
             else if (k === Qt.Key_Right) { if (reihen[sel] && reihen[sel].zu) klappe(sel, false); else oeffne(sel) }
             else if (k === Qt.Key_Left) links()
+            else if (k === Qt.Key_PageUp) blaettere(-1)
+            else if (k === Qt.Key_PageDown) blaettere(1)
             else if (k === Qt.Key_R) gleiche()
             else if (k === Qt.Key_Escape) schliessen()
             else ev.accepted = false
@@ -169,7 +182,7 @@ FocusScope {
         else if (k >= Qt.Key_1 && k <= Qt.Key_4) { if (offen) bewerte(k - Qt.Key_0) }
         else if (k === Qt.Key_Z || k === Qt.Key_Backspace) nimmZurueck()
         else if (k === Qt.Key_R) gleiche()
-        else if (k === Qt.Key_Escape || k === Qt.Key_Left) zu()
+        else if (k === Qt.Key_Escape) zu()
         else ev.accepted = false
     }
 
@@ -182,22 +195,33 @@ FocusScope {
             titel: "Anki"
             neben: anki.lage === "fehler" && anki.hat ? anki.satz : ""
             lage: anki.lage === "laden" ? "wartet" : anki.lage === "netz" ? "netz" : anki.lage === "fehler" && anki.hat ? "fehler" : ""
-            taten: [{ s: "rotate", n: "abgleich" }]
-            onTat: anki.gleiche()
+            taten: (anki.seiten > 1 ? [{ s: "chevron_left", n: "vor", aus: anki.seite === 0 }, { s: "chevron_right", n: "nach", aus: anki.seite >= anki.seiten - 1 }] : []).concat([{ s: "rotate", n: "abgleich" }])
+            onTat: function(n) { if (n === "abgleich") anki.gleiche(); else anki.blaettere(n === "vor" ? -1 : 1) }
+        }
+        Text {
+            anchors.right: parent.right
+            anchors.rightMargin: stil.rand
+            y: parent.height - stil.fuss
+            height: stil.fuss
+            verticalAlignment: Text.AlignVCenter
+            visible: anki.seiten > 1
+            text: (anki.seite + 1) + " / " + anki.seiten
+            color: stil.grau
+            font.family: stil.sans; font.pixelSize: stil.klein
         }
         Repeater {
-            model: anki.reihen
+            model: anki.reihen.slice(anki.seite * anki.je, (anki.seite + 1) * anki.je)
             Item {
                 id: zeile
                 required property var modelData
                 required property int index
+                readonly property int nr: anki.seite * anki.je + index
                 readonly property var s: modelData.s
                 readonly property int links: stil.rand + 60 + (s.ebene || 0) * 56
-                visible: y + height <= anki.height
                 y: stil.kopf + index * 112
                 width: anki.width
                 height: 112
-                Rectangle { visible: anki.sel === zeile.index; x: stil.rand - 28; y: 22; width: 6; height: parent.height - 44; color: "black" }
+                Rectangle { visible: anki.sel === zeile.nr; x: stil.rand - 28; y: 22; width: 6; height: parent.height - 44; color: "black" }
                 Text {
                     x: zeile.links
                     width: parent.width - zeile.links - stil.rand - 420
@@ -227,7 +251,7 @@ FocusScope {
                     }
                 }
                 Rectangle { x: stil.rand; y: parent.height - 2; width: parent.width - 2 * stil.rand; height: stil.linie; color: stil.grau }
-                MouseArea { anchors.fill: parent; onClicked: anki.oeffne(zeile.index) }
+                MouseArea { anchors.fill: parent; onClicked: anki.oeffne(zeile.nr) }
                 Item {
                     visible: !!zeile.s.kinder
                     x: zeile.links - 92
@@ -239,7 +263,7 @@ FocusScope {
                         source: zeile.modelData.zu ? "qrc:/ark/icons/chevron_right" : "qrc:/ark/icons/chevron_down"
                         sourceSize.width: 40; sourceSize.height: 40
                     }
-                    MouseArea { anchors.fill: parent; onClicked: anki.klappe(zeile.index, !zeile.modelData.zu) }
+                    MouseArea { anchors.fill: parent; onClicked: anki.klappe(zeile.nr, !zeile.modelData.zu) }
                 }
             }
         }

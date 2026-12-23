@@ -7,6 +7,7 @@ originalen Seitenleiste: Kalender, Post, Claude, Anki. Texte entstehen nur im Or
 
 - Seiten: nur Darstellung. Sprechen nur mit dem Boten (XMLHttpRequest).
 - Bote: Vorrat (Cache), Warteschlange ohne Netz, Zugriff auf Dokumente, Sicherungen. Kennt den Schlüssel der Zentrale.
+- Tunnel (geraet/tunnel, 127.0.0.1:8878): Tailscale für unterwegs. Der Bote nimmt ihn, wenn der Heimserver nach 1,5 s nicht direkt antwortet; systemd startet ihn dann, nach 5 Minuten Ruhe endet er.
 - Zentrale: Home-Assistant-App (amd64, Docker). Kalender, IMAP/SMTP, Claude, Anki. Alle Zugangsdaten nur dort, in den App-Optionen.
 
 ## Allgemein
@@ -19,13 +20,16 @@ Bleibt ein Auftrag ohne Antwort, schickt die Seite denselben Auftrag (Pfad und I
 ## Bote für die Seiten
 GET  /z/<pfad>?...            live von der Zentrale, Antwort wird als Vorrat gespeichert. Zentrale nicht erreichbar: 503.
 GET  /vorrat/<pfad>?...       letzter gespeicherter Stand, sofort; 204 wenn keiner. Kopf X-Stand: Zeitpunkt.
-POST /z/<pfad>                weiterreichen. Ohne Netz: Pfade kalender, post/antwort, post/gelesen, post/verschieben, anki/antwort kommen in die
+POST /z/<pfad>                weiterreichen. Ohne Netz: Pfade kalender, post/antwort, post/neu, post/gelesen, post/verschieben, anki/antwort kommen in die
                               Warteschlange -> 202 {"wartet": true}. Andere -> 503.
 GET  /stand                   {"netz": bool, "wartet": n}
 GET  /wlan                    {"stand": "offen"|"anmelden"|"aus"}, höchstens alle 20 s eine Anfrage ins Netz
 GET  /wlan/seite              {"stand","name","titel","teile":[{"art":"text"|"feld"|"haken"|"wahl"|"knopf"|"link","text","id","geheim","wert","an","auswahl"}]}, die Anmeldeseite von vorn
 POST /wlan/tat {"id","werte":{"id":"wert"}} -> Formular abschicken oder Verweis folgen, Antwort wie /wlan/seite
 GET  /dokumente               [{"id","name","ordner","geaendert"}] zuletzt bearbeitete Notizbücher mit Text, max. 30, ohne Ordner "Verwaltung" (auch darunter)
+GET  /dokumente?pdf=1         dasselbe samt PDFs, max. 500: dazu "art":"text"|"pdf", "groesse" (Bytes, nur PDF)
+POST /post/senden             {"an","betreff"} oder {"id"} (Antwort), {"text","anhaenge":[{"id","art":"pdf"|"docx"}]}; Bote hängt Seiten und PDFs an
+                              und gibt den Auftrag an post/neu bzw. post/antwort; ohne Netz 202. Zusammen höchstens 18 MB, nichts aus Verwaltung/Unterlagen
 POST /claude/frage            {"text","dokument": id|null} Bote hängt die Seiten an und reicht an die Zentrale weiter
 POST /claude/uebernehmen      {"aenderung": id} Bote sichert, holt die neue Fassung von der Zentrale, schreibt sie -> {"ok":true}
 POST /ablegen                 {"mail": id, "anhang": nr, "ziel": "remarkable"|"fachtexte"|"verwaltung"}
@@ -50,6 +54,9 @@ POST /post/verschieben {"id","ziel":"papierkorb"|"zurueck"} -> auf dem Server ve
 POST /post/antwort {"id","text"} -> Antwort an den Absender mit In-Reply-To/References, Kopie in Gesendet. {"ok":true,"an":adresse}
      502 = Ausfall, der Bote versucht es wieder; 502 mit "unklar":true = vielleicht gesendet, wird nie von selbst wiederholt
      (auch wenn die Zentrale mitten im Versand neu gestartet ist); 422 = der Mailserver lehnt endgültig ab, kein neuer Versuch.
+     Beide Wege nehmen "anhaenge":[{"name","art":"pdf"|"docx","seiten":[{"id","rm"}]} oder {"name","art":"pdf","pdf":base64}]; Texte setzt LibreOffice (anlage.py).
+POST /post/neu {"an":"a@x.example, b@y.example","betreff","text","anhaenge"} -> wie post/antwort; Absender ist das Konto mit Signatur, sonst das erste
+GET  /post/adressen -> {"von","signiert","adressen":[{"name","adresse"}]} aus den letzten 2000 Mails je Ordner (Gesendet, Eingang), häufigste zuerst
 GET  /post/anhang?id=&nr=&pdf=1 -> Bytes; Word/Bilder mit pdf=1 als PDF
 GET  /post/zertifikat -> {"datei":bool,"passwort":bool,"adressen":[...],"bis":"2027-06-30"}; PUT /post/zertifikat (Bytes der .p12)
      Antworten aus einem Konto, auf dessen Adresse das Zertifikat lautet, gehen mit S/MIME-Signatur hinaus. Passt das Passwort nicht oder ist es abgelaufen: 409, nichts gesendet
@@ -79,3 +86,14 @@ GET  /fachtexte/datei?id= -> Bytes
 PUT  /claude/mempalace (SQLite-Auszug vom Mac: texte(text, bereich, quelle))
 PUT  /fachtexte/datei?name= (Bytes), PUT /fachtexte/liste [{"datei","titel","gruppe","stand"}] in Lesereihenfolge: nur der Mac
 Bote: POST /fachtexte/laden {"id","titel"} -> {"ok","datei","ordner","name"}; GET /fachtexte/geladen -> Namen in der Bibliothek
+
+### Lexikon (lexikon.py)
+GET  /lexikon?q= -> {"treffer":[{"id","titel","quelle","zusatz"}],"fehler":[quelle]}; ohne q: zuletzt gelesen. DWDS, Docupedia, Stanford (SEP), Open Encyclopedia of Anthropology; Wikipedia nur ohne Treffer in den Fachlexika. Deutsche Wörter finden englische Artikel über den englischen Titel des Wikipedia-Artikels.
+GET  /lexikon/artikel?id= -> {"id","titel","autor","stand","quelle","sprache","url","zitat","kapitel":[{"titel","absaetze":[{"art":"p"|"h"|"li"|"klein"|"zitat","text","rtl"}]}]}
+     id = "sep:name" | "oea:name" | "docupedia:name" | "dwds:wort" | "wiki:Titel". Titellisten 30 Tage, Artikel 60 Tage in /data/lexikon.
+POST /claude/frage mit "dokument":{"id":"lexikon:<id>"}: Artikel als Material, nicht änderbar. Der Bote reicht solche ids unverändert durch.
+Encyclopaedia Iranica fehlt: die Seite weist automatische Abrufe mit einer Bot-Prüfung ab.
+
+### Anhänge: Ordner und Handschrift (tinte.py)
+Mailanhänge wählt man selbst, deshalb gelten die gesperrten Ordner (Unterlagen, Verwaltung) dort nicht. Für Claude bleiben sie gesperrt.
+Zu jedem PDF schickt der Bote "blaetter":[{"pdf":n|-1,"rm":base64?}] in der Reihenfolge des Geräts. Die Zentrale zeichnet Striche und Markierungen ein (227 Einheiten je Zoll, x ab Seitenmitte, y von oben); ohne Zeichnung bleibt das PDF bytegleich. Klappt das Einzeichnen nicht, geht die Mail nicht hinaus (422).

@@ -50,6 +50,16 @@ FocusScope {
 
     function blaettere(n) { montag = n === 0 ? heuteMontag() : plus(montag, 7 * n); selT = -1; selE = -1; zeige(false) }
 
+    property string absage: ""            // ein ohne Netz angelegter Termin kam nicht an; steht da, bis neu geladen wird
+    function holeAbsage() {
+        absage = ""
+        netz.hole("/abgelehnt", function(s, o) {
+            const a = s === 200 && o ? o.find(function(x) { return x.pfad === "kalender" }) : null
+            if (!a) return
+            absage = (a.entwurf && a.entwurf.titel ? a.entwurf.titel + ": " : "") + a.satz
+            netz.sende("/abgelehnt/weg", { kennung: a.kennung })
+        })
+    }
     function zeige(frisch) {
         const m = stil.iso(montag)
         const w = wochen[m]
@@ -65,6 +75,7 @@ FocusScope {
             lage = l
             satz = s
         })
+        holeAbsage()
     }
 
     function baue(o) {
@@ -237,7 +248,9 @@ FocusScope {
         formLader.tag = t
         ansicht = "neu"
     }
+    property var entwurf: null            // angefangener Termin, bleibt beim Schließen erhalten
     function angelegt(t) {
+        entwurf = null
         // sofort zeigen, die Zentrale bestätigt beim nächsten Abgleich
         const m0 = stil.tag(t.von)
         m0.setDate(m0.getDate() - (m0.getDay() + 6) % 7)
@@ -277,8 +290,8 @@ FocusScope {
             id: kopf
             stil: kal.stil
             titel: kal.monat()
-            neben: "KW " + kal.kw(kal.montag)
-            lage: kal.hat && kal.lage === "laden" ? "" : kal.lage === "laden" ? "wartet" : kal.lage === "einrichten" ? "" : kal.lage
+            neben: kal.absage || "KW " + kal.kw(kal.montag)
+            lage: kal.absage ? "fehler" : kal.hat && kal.lage === "laden" ? "" : kal.lage === "laden" ? "wartet" : kal.lage === "einrichten" ? "" : kal.lage
             taten: [{ s: "chevron_left", n: "vor" }, { s: "chevron_right", n: "nach" }, { s: "plus", n: "neu" }, { s: "rotate", n: "frisch" }]
             onTitelGetippt: kal.blaettere(0)
             onTat: function(n) {
@@ -551,7 +564,7 @@ FocusScope {
         Zustand {
             stil: kal.stil
             anchors.fill: feld
-            lage: kal.lage === "einrichten" || (kal.lage === "fehler" && !kal.hat) ? kal.lage : ""
+            lage: kal.lage === "einrichten" || (kal.lage === "fehler" || kal.lage === "netz") && !kal.hat ? kal.lage : ""
             satz: kal.satz
         }
     }
@@ -585,7 +598,7 @@ FocusScope {
                 titel: kal.lang[kal.offenT] + ", " + kal.tage[kal.offenT].nr + ". " + kal.monate[kal.stil.tag(kal.tage[kal.offenT].tag).getMonth()]
                 neben: tv.liste.length > 1 ? (kal.offenE + 1) + " / " + tv.liste.length : ""
                 taten: tv.liste.length > 1
-                       ? [{ s: "chevron_left", n: "vor", aus: kal.offenE === 0 }, { s: "chevron_right", n: "nach", aus: kal.offenE >= tv.liste.length - 1 }, { s: "arrow_left", n: "zu" }]
+                       ? [{ s: "arrow_left", n: "zu" }, { s: "chevron_left", n: "vor", aus: kal.offenE === 0 }, { s: "chevron_right", n: "nach", aus: kal.offenE >= tv.liste.length - 1 }]
                        : [{ s: "arrow_left", n: "zu" }]
                 onTat: function(n) {
                     if (n === "vor") tv.schritt(-1)
@@ -678,6 +691,16 @@ FocusScope {
             property string lage: ""
             property string satz: ""
             onFChanged: ziffern = ""
+            Component.onCompleted: {
+                const e = kal.entwurf
+                if (!e) return
+                eingabe.text = e.titel
+                tag = e.tag; von = e.von; bis = e.bis; k = e.k
+            }
+            function weg() {
+                kal.entwurf = eingabe.text.trim() ? { titel: eingabe.text, tag: tag, von: von, bis: bis, k: k } : null
+                kal.ansicht = "woche"
+            }
 
             function start() { const d = new Date(); return Math.min(22, d.getHours() + 1) * 60 }
             function uhr(m) { const n = ((m % 1440) + 1440) % 1440; return stil.zwei(Math.floor(n / 60)) + ":" + stil.zwei(n % 60) }
@@ -748,7 +771,7 @@ FocusScope {
             Keys.onPressed: function(ev) {
                 ev.accepted = true
                 const k = stil.taste(ev)
-                if (k === Qt.Key_Escape) kal.ansicht = "woche"
+                if (k === Qt.Key_Escape) weg()
                 else if (k === Qt.Key_Return || k === Qt.Key_Enter) sichere()
                 else if (k === Qt.Key_Tab || k === Qt.Key_Down) f = Math.min(4, f + 1)
                 else if (k === Qt.Key_Backtab || k === Qt.Key_Up) f = Math.max(0, f - 1)
@@ -767,7 +790,7 @@ FocusScope {
                 lage: form.lage
                 neben: form.satz
                 taten: [{ s: "arrow_left", n: "zu" }, { s: "checkmark", n: "ja" }]
-                onTat: function(n) { if (n === "ja") form.sichere(); else kal.ansicht = "woche" }
+                onTat: function(n) { if (n === "ja") form.sichere(); else form.weg() }
             }
             Zeichenart { id: art; x: stil.rand; y: stil.kopf; width: reihen.width; height: 112 }
             Column {

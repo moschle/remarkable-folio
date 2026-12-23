@@ -4,6 +4,7 @@ import shutil
 import zipfile
 from email.message import EmailMessage
 from email.policy import SMTP, default
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -314,3 +315,55 @@ def test_anhang_und_ablegen(tmp_path, mailserver, monkeypatch):
                                            ("é" * 300 + ".docx", ("é" * 97, ".docx"))])
 def test_sichere_namen(name, erwartet):
     assert post.sicherer_name(name) == erwartet
+
+
+def rmseite(name="Bold_Heading_Bullet_Normal"):
+    return base64.b64encode((Path(__file__).parent / "rm" / f"{name}.rm").read_bytes()).decode()
+
+
+@pytest.mark.skipif(not shutil.which("soffice"), reason="ohne LibreOffice")
+def test_neue_mail_mit_mehreren_anhaengen(tmp_path, mailserver):
+    import email
+    i, s = mailserver(DEUTSCH)
+    seiten = [{"id": "x", "rm": rmseite()}]
+    auftrag = {"an": "neu@example.com; b@example.net, neu@example.com", "betreff": "Meine Texte", "text": "", "anhaenge": [
+        {"name": "Probe/Kapitel 1", "art": "docx", "seiten": seiten}, {"name": "Probe/Kapitel 1", "art": "pdf", "seiten": seiten},
+        {"name": "Aufsatz", "art": "pdf", "pdf": base64.b64encode(PDF).decode()},
+        {"name": "aufsatz.pdf", "art": "pdf", "pdf": base64.b64encode(PDF).decode()}]}
+    with Auf(app(tmp_path, konto(i, s))) as a:
+        erg = a.post("/post/neu", auftrag, "neue-mail-01")
+        assert erg == (200, {"ok": True, "an": "neu@example.com, b@example.net"}) == a.post("/post/neu", auftrag, "neue-mail-01")
+        assert len(s.gesendet) == 1 and s.gesendet[0][0] == ["neu@example.com", "b@example.net"] and len(i.angehaengt) == 1
+        m = email.message_from_bytes(s.gesendet[0][1], policy=default)
+        assert m["Subject"] == "Meine Texte" and m["From"] == "privat@example.org" and not m["In-Reply-To"]
+        teile = {t.get_filename(): t.get_content() for t in m.iter_attachments()}
+        assert list(teile) == ["Probe-Kapitel 1.docx", "Probe-Kapitel 1.pdf", "Aufsatz.pdf", "aufsatz (2).pdf"]
+        assert teile["Aufsatz.pdf"] == PDF and teile["Probe-Kapitel 1.pdf"].startswith(b"%PDF")
+        with zipfile.ZipFile(io.BytesIO(teile["Probe-Kapitel 1.docx"])) as z:
+            assert b"<w:b/>" in z.read("word/document.xml") + z.read("word/styles.xml")
+        mid = a.get("/post")[1]["mails"][0]["id"]
+        assert a.post("/post/antwort", {"id": mid, "text": "Anbei", "anhaenge": auftrag["anhaenge"][2:3]}, "antwort-mit-1")[0] == 200
+        m = email.message_from_bytes(s.gesendet[1][1], policy=default)
+        assert m["Subject"] == "Re: Hallo" and [t.get_filename() for t in m.iter_attachments()] == ["Aufsatz.pdf"]
+
+
+def test_neue_mail_abgelehnt(tmp_path, mailserver, monkeypatch):
+    i, s = mailserver(DEUTSCH)
+    pdf = {"name": "A", "art": "pdf", "pdf": base64.b64encode(PDF).decode()}
+    with Auf(app(tmp_path, konto(i, s))) as a:
+        for nr, (weg, status) in enumerate([({"an": ""}, 422), ({"an": "ohne-at"}, 422), ({"an": "a@b"}, 422), ({"an": "a@b.de\r\nBcc:x@y.de"}, 422),
+                                            ({"text": " "}, 400), ({"anhaenge": [pdf | {"pdf": "bm9wZGY="}]}, 400),
+                                            ({"anhaenge": [pdf | {"art": "exe"}]}, 400), ({"anhaenge": "x"}, 400)]):
+            assert a.post("/post/neu", {"an": "a@b.de", "betreff": "", "text": "x"} | weg, f"ablehnen-{nr}")[0] == status, weg
+        monkeypatch.setattr(post, "MAX_ANHANG", 150)
+        assert a.post("/post/neu", {"an": "a@b.de", "betreff": "", "text": "x", "anhaenge": [pdf, pdf]}, "zu-gross-1")[0] == 422
+    assert not s.gesendet
+
+
+def test_adressen(tmp_path, mailserver):
+    i, s = mailserver(DEUTSCH, mail("x", From="noreply@shop.example"), mail("x", From="privat@example.org"))
+    with Auf(app(tmp_path, konto(i, s))) as a:
+        d = a.get("/post/adressen")[1]
+    assert d["von"] == "privat@example.org" and d["signiert"] is False
+    assert {"name": "Anna Müller", "adresse": "anna@example.net"} in d["adressen"]
+    assert not any("noreply" in x["adresse"] or x["adresse"] == "privat@example.org" for x in d["adressen"])

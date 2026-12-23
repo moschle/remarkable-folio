@@ -93,7 +93,7 @@ class Umgebung:
     def baue(self, **mehr):
         opt = {"schluessel": SCHLUESSEL, "claude_schluessel": "sk-test", "claude_von": 0, "claude_bis": 24,
                "claude_adresse": self.adresse, **mehr}
-        return Auf(zentrale.baue_app(opt, self.tmp / "daten", module=("claude_",)))
+        return Auf(zentrale.baue_app(opt, self.tmp / "daten", module=("claude_", "lexikon")))
 
 
 @pytest.fixture
@@ -391,3 +391,18 @@ def test_mempalace(tmp_path, u):
     assert MemPalace(tmp_path / "daten/mempalace.db").suchen('Galen" OR *') == "Keine Treffer."
 
 
+
+
+def test_lexikonartikel_als_material(u, monkeypatch):
+    import lexikon
+
+    async def artikel(self, aid):
+        return {"id": aid, "titel": "Gabe", "quelle": "DWDS", "kapitel": [
+            {"titel": "Etymologie", "absaetze": [{"art": "p", "text": "ahd. geba", "rtl": False}]}]}
+    monkeypatch.setattr(lexikon.Lexikon, "artikel", artikel)
+    u.api.antworten = [("tool_use", [ruft("aenderung_vorschlagen", alt="geba", neu="gebe")]), ("end_turn", [sagt("Nein.")])]
+    with u.baue() as a:
+        d = Gespraech(a).frage("Ändere das.", {"id": "lexikon:dwds:Gabe"})
+    assert "ahd. geba" in u.api.anfragen[0]["messages"][0]["content"][0]["text"] and 'name="Gabe (DWDS)"' in str(u.api.anfragen[0])
+    assert not any("aenderung" in e for e in d["verlauf"])
+    assert "Lexikonartikel" in str(u.api.anfragen[1]["messages"][-1])

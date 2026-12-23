@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // Die Warteschlange behält Aufträge über Ausfälle und Neustarts, wahrt die Reihenfolge und wiederholt nichts Unklares.
@@ -15,7 +14,8 @@ func TestSchlange(t *testing.T) {
 	datei := filepath.Join(dir, "schlange.json")
 	var gesendet []string
 	status, fehler := 0, errors.New("kein Netz")
-	senden := func(_ context.Context, _, pfad string, d []byte, k string, _ time.Duration) (int, []byte, error) {
+	senden := func(_ context.Context, w wartend) (int, []byte, error) {
+		pfad, k := w.Pfad, w.Kennung
 		if fehler != nil {
 			return 0, nil, fehler
 		}
@@ -26,8 +26,8 @@ func TestSchlange(t *testing.T) {
 		return status, []byte(`{}`), nil
 	}
 	s := neueSchlange(datei, senden)
-	s.dazu("post/antwort", "k1", []byte(`{"id":"a","text":"b"}`))
-	s.dazu("anki/antwort", "k2", []byte(`{}`))
+	s.dazu(wartend{Pfad: "post/antwort", Kennung: "k1", Daten: []byte(`{"id":"a","text":"b"}`)})
+	s.dazu(wartend{Pfad: "anki/antwort", Kennung: "k2", Daten: []byte(`{}`)})
 	s.leere()
 	if s.laenge() != 2 || len(gesendet) != 0 {
 		t.Fatal("ohne Netz muss alles warten")

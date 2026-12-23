@@ -17,6 +17,9 @@ fi
 cp "$D/tls.pem" zentrale/tls.pem
 rm -rf paket; mkdir -p paket/seiten
 (cd geraet/bote && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags "-s -w" -o ../../paket/bote .)
+# Tailscale für unterwegs, ohne die Teile, die hier niemand braucht
+T=$(echo aws kube ssh drive taildrop capture webclient serve relayserver tpm wakeonlan dbus acme appconnectors clientupdate doctor posture tailnetlock completion bird tap | sed 's/\([a-z]*\)/ts_omit_\1/g;s/ /,/g')
+(cd geraet/tunnel && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -tags "$T" -trimpath -ldflags "-s -w" -o ../../paket/tunnel .)
 cp geraet/seiten/* paket/seiten/; cp geraet/system/* geraet/qmd/folio.qmd "$D/zentrale.crt" paket/
 printf '{"zentrale":"https://%s:8788","schluessel":"%s","zertifikat":"/home/root/folio/zentrale.crt"}\n' \
     "$1" "$(cat "$D/schluessel")" > paket/bote.json

@@ -96,7 +96,7 @@ class Imap(Zeilen):
                         kopf += ' BODYSTRUCTURE ' + ('(("text" "plain")("application" "pdf" ("name" {5}\r\na.pdf)'
                                                     ' NIL) "mixed")' if anhang else '("text" "plain")')
                         daten = m["roh"].split(b"\r\n\r\n")[0] + b"\r\n\r\n"
-                        name = "BODY[HEADER.FIELDS (FROM TO SUBJECT DATE)]"
+                        name = re.search(r"HEADER\.FIELDS \([^)]*\)", was)[0].join(("BODY[", "]"))
                     else:
                         daten, name = m["roh"], "BODY[]"
                     self.sag(kopf, f" {name} {{{len(daten)}}}")

@@ -1,0 +1,10 @@
+[Unit]
+Description=Folio Tunnel
+RequiresMountsFor=/home/root
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/home/root/folio/tunnel
+Environment=GOMEMLIMIT=80MiB
+Nice=5
+MemoryMax=160M
