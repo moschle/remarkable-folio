@@ -17,8 +17,13 @@ func TestFrei(t *testing.T) {
 		"g":  {Name: "Vertrag", Typ: "DocumentType", Eltern: "f"},
 		"k1": {Name: "Kreis", Typ: "CollectionType", Eltern: "k2"},
 		"k2": {Name: "Kreis", Typ: "CollectionType", Eltern: "k1"},
+		"v":  {Name: "Verwaltung 2026", Typ: "CollectionType"},
+		"h":  {Name: "Steuer", Typ: "DocumentType", Eltern: "v"},
+		"w":  {Name: "Alte Unterlagen", Typ: "CollectionType", Eltern: "s"},
+		"i":  {Name: "Miete", Typ: "DocumentType", Eltern: "w"},
+		"j":  {Name: "Unterlagen zur Vorlesung", Typ: "DocumentType", Eltern: "s"},
 	}
-	for id, soll := range map[string]bool{"a": false, "b": true, "c": false, "d": false, "e": false, "g": false, "k1": false} {
+	for id, soll := range map[string]bool{"a": false, "b": true, "c": false, "d": false, "e": false, "g": false, "k1": false, "h": false, "i": false, "j": true} {
 		if frei(m, id, false) != soll {
 			t.Errorf("%s: frei=%v", id, !soll)
 		}

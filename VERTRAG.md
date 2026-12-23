@@ -142,3 +142,21 @@ Claude mit PDF: GET /claude/pdf?stand= -> {"da":bool}, PUT /claude/pdf?stand= (r
 POST /claude/frage mit "dokument":{"id","name","pdf":stand,"hier":aufgeschlagene Seite ab 1,"blaetter":[{"pdf","rm","weg"}]}. Text und Markierungen gehen als Text mit, Handschrift holt sich Claude als Bild (seite_ansehen). PDFs sind nicht änderbar.
 Kalender: Monatsansicht (Monat.qml) fragt 42 Tage. Zeiträume über 14 Tage kommen aus dem gemerkten Vorrat, live überlasten sie Home Assistant. Taste M.
 qmd: folio-links.qmd und folio-notizseiten.qmd stammen aus xovi-qmd-extensions (Mitchell Scott, GPL-3.0-only).
+
+## Entwürfe, Sperre, Übernehmen, mehrtägige Termine
+
+Bote:
+GET  /entwuerfe               {"post":{fach:entwurf},"claude":{"text"},"nachrichten":{chat:text}} aus daten/entwuerfe.json, überlebt Neustarts
+POST /entwuerfe               {"bereich","inhalt"} legt den Entwurf eines Bereichs ab, "inhalt": null löscht ihn. Die Seiten schreiben 2 s nach dem letzten Tastendruck.
+POST /claude/uebernehmen      fragt die Zentrale mit "probe": true, schreibt die Seite und meldet erst danach /claude/uebernommen; scheitert die Meldung, wartet sie in der Schlange.
+Gesperrt für Claude sind Ordner, deren Name "verwaltung" oder "unterlagen" enthält (ohne Groß/Klein), samt allem darunter. Dokumente, die nur so heißen, sind es nicht.
+
+Zentrale:
+POST /claude/uebernehmen      mit "probe": true bleibt der Vorschlag offen
+POST /claude/uebernommen      {"aenderung"} -> der Vorschlag gilt als übernommen
+GET  /claude                  dazu "von": erste Stunde des Tages, ab der Claude antwortet
+GET  /lexikon                 "zuletzt" kommt aus gelesen.json (geöffnete Einträge), nicht mehr aus Nachgeschlagenem
+POST /kalender                "ganz": true mit "bis" später als "von" legt einen mehrtägigen Termin an (bis einschließlich)
+/post/adressen hält 30 Min. vor; eine Mail an sich selbst kommt aus dem Papierkorb in den Eingang zurück.
+
+Seiten: In der Mailliste löscht nur D oder Entf, die Rücktaste nicht mehr. Kalender: Esc oder der Pfeil am Suchtreffer führt in dieselbe Trefferliste zurück.

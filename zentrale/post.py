@@ -808,7 +808,10 @@ class Post:
         try:
             nach = self.name(konto, "papierkorb")
             if ziel == "zurueck":
-                eigen = absender(self.holen(mid)[1])[1].lower() == konto["adresse"].lower()
+                msg, ich = self.holen(mid)[1], konto["adresse"].lower()
+                # Eine Mail an sich selbst lag im Eingang und gehört dorthin zurück
+                an_mich = ich in {a.lower() for _, a in adressen(msg, "To") + adressen(msg, "Cc")}
+                eigen = absender(msg)[1].lower() == ich and not an_mich
                 nach = self.name(konto, "gesendet") if eigen else "INBOX"
         except (OSError, imaplib.IMAP4.error):
             raise Fehler(502, f"Das Konto {konto['name']} ist nicht erreichbar.") from None
@@ -1181,11 +1184,14 @@ def einrichten(app, optionen, daten):
         mit = d["mit"][:50] if isinstance(d.get("mit"), list) else []
         return await absenden(request, d, lambda t, b, a: post.neue(an, betreff, t, b, a, weiter, mit))
 
+    gemerkt = {"zeit": 0.0, "adressen": None}   # die Abfrage liest tausende Köpfe: eine halbe Stunde merken
+
     async def bekannte(_):
         nur_eingerichtet()
         konto = post.absenderkonto()
-        return web.json_response({"von": konto["adresse"], "signiert": post.signiert(konto),
-                                  "adressen": await asyncio.to_thread(post.bekannte)})
+        if gemerkt["adressen"] is None or time.time() - gemerkt["zeit"] > 1800:
+            gemerkt.update(adressen=await asyncio.to_thread(post.bekannte), zeit=time.time())
+        return web.json_response({"von": konto["adresse"], "signiert": post.signiert(konto), "adressen": gemerkt["adressen"]})
 
     async def anhang(request):
         nur_eingerichtet()

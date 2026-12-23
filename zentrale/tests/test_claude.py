@@ -223,8 +223,11 @@ def test_vorschlag_annehmen_und_ablehnen(u):
         assert x["stand"] == "offen" and x["seite"] == "s1" and y["seite"] == "s2"
         assert g.post("/claude/uebernehmen", aenderung=x["id"], seite={"id": "s1", "rm": seite("anders")})[0] == 409
         assert g.post("/claude/uebernehmen", aenderung=x["id"], seite={"id": "s1", "rm": "%%"})[0] == 400
-        s, r = g.post("/claude/uebernehmen", aenderung=x["id"], seite=DOK["seiten"][0])
-        assert s == 200
+        # Probe: die neue Seite kommt, der Vorschlag bleibt offen, bis das Gerät geschrieben hat
+        s, r = g.post("/claude/uebernehmen", aenderung=x["id"], seite=DOK["seiten"][0], probe=True)
+        assert s == 200 and [e["aenderung"]["stand"] for e in g.a.get("/claude")[1]["verlauf"] if "aenderung" in e][0] == "offen"
+        assert g.post("/claude/uebernommen", aenderung=x["id"])[0] == 200
+        assert [e["aenderung"]["stand"] for e in g.a.get("/claude")[1]["verlauf"] if "aenderung" in e][0] == "ja"
         assert rm.text(base64.b64decode(r["rm"])) == TEXT.replace("zweite Satz ist falsch", "zweite Satz stimmt nicht")
         assert g.post("/claude/ablehnen", aenderung=y["id"])[0] == 200
         assert g.post("/claude/uebernehmen", aenderung=y["id"], seite=DOK["seiten"][1])[0] == 409
@@ -349,7 +352,7 @@ def test_zeit(u, monkeypatch):
         s, d = g.post("/claude/frage", text="?")
         assert s == 403 and "von 8 bis 20" in d["fehler"]
         uhr[0] += 120
-        assert a.get("/claude")[1] | {"verlauf": 0} == {"verlauf": 0, "denkt": False, "frei": 12, "zu": False}
+        assert a.get("/claude")[1] | {"verlauf": 0} == {"verlauf": 0, "denkt": False, "frei": 12, "zu": False, "von": 8}
         assert g.frage()["frei"] == 12
 
 

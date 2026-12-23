@@ -69,6 +69,7 @@ FocusScope {
         hinweis = ""
     }
     function zurAbsage() {
+        if (!absage && liegt) { const f = liegt; liegt = ""; hinweis = ""; return zumEntwurf(f) }
         if (!absage || !absage.fach) return absageWeg()
         zumEntwurf(absage.fach)
     }
@@ -84,6 +85,7 @@ FocusScope {
         const v = verworfen
         verworfen = null
         entwuerfe[v.fach] = v.entwurf
+        sichere()
         zumEntwurf(v.fach)
     }
 
@@ -92,7 +94,17 @@ FocusScope {
         zeige()
         if (ansicht === "mail" && (!mail || mailLage !== "")) holeMail()
     }
-    Component.onCompleted: if (aktiv) zeige()
+    Component.onCompleted: {
+        if (aktiv) zeige()
+        // Entwürfe von vor dem Neustart: liegen wieder in ihren Fächern, unten steht ein Hinweis
+        netz.entwurf("post", function(o) {
+            let erster = ""
+            for (const f in o) if (!entwuerfe[f]) { entwuerfe[f] = o[f]; if (!erster) erster = f }
+            if (erster && ansicht === "liste" && !absage && !verworfen) { liegt = erster; hinweis = "Entwurf liegt bereit" }
+        })
+    }
+    property string liegt: ""              // Fach eines wiedergefundenen Entwurfs
+    function sichere() { netz.merkeEntwurf("post", entwuerfe) }
 
     function zeige() {
         const s = seite, ord = ordner, w = suche, fach = ord + s + " " + w
@@ -260,7 +272,8 @@ FocusScope {
         case Qt.Key_G: zeigeOrdner("gesendet"); break
         case Qt.Key_P: zeigeOrdner("papierkorb"); break
         case Qt.Key_Z: if (verworfen) holeEntwurf(); else if (absage || hinweis) zurAbsage(); break
-        case Qt.Key_Backspace: case Qt.Key_Delete: case Qt.Key_D: if (waehlt) raeume(); else if (mails[sel]) verschiebe([mails[sel].id]); break
+        // Die Rücktaste löscht hier nicht: in der Mail heißt sie "zurück", zweimal gedrückt wäre die Mail sonst weg
+        case Qt.Key_Delete: case Qt.Key_D: if (waehlt) raeume(); else if (mails[sel]) verschiebe([mails[sel].id]); break
         case Qt.Key_Escape:
             if (waehlt) waehleFertig()
             else if (sucht) sucheZu()
@@ -774,16 +787,24 @@ FocusScope {
             onVerwirf: function(entwurf) {
                 if (entwurf.an || entwurf.text || !weiter && (entwurf.betreff || entwurf.anhaenge.length)) post.verworfen = { fach: fach, entwurf: entwurf }
                 delete post.entwuerfe[fach]
+                post.sichere()
                 post.absageWeg(fach)
                 post.ansicht = "liste"
+            }
+            onGetippt: function(entwurf) {
+                if (entwurf.an || entwurf.text || !weiter && (entwurf.betreff || entwurf.anhaenge.length)) post.entwuerfe[fach] = entwurf
+                else delete post.entwuerfe[fach]
+                post.sichere()
             }
             onZu: function(entwurf) {
                 if (entwurf.an || entwurf.text || !weiter && entwurf.anhaenge.length) post.entwuerfe[fach] = entwurf
                 else { delete post.entwuerfe[fach]; post.absageWeg(fach) }
+                post.sichere()
                 post.ansicht = neu ? "liste" : "mail"
             }
             onHinaus: function(wie, hinweis) {
                 delete post.entwuerfe[fach]
+                post.sichere()
                 post.absageWeg(fach)
                 post.hinweis = hinweis
                 post.blaetter = ({})

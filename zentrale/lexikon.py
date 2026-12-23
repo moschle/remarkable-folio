@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 import re
 import time
 import unicodedata
@@ -367,7 +368,24 @@ class Lexikon:
             persisch = [t for t in persisch if t["id"].startswith("fac:")]
         return {"treffer": [t | {"quelle": QUELLEN[t["id"].split(":")[0]]} for t in alle] + persisch, "fehler": fehler}
 
+    def gelesen(self, a):
+        """Merkt, was im Lexikon wirklich aufgeschlagen wurde; Nachgeschlagenes aus Texten zählt nicht dazu."""
+        p = self.ordner / "gelesen.json"
+        try:
+            alt = json.loads(p.read_text("utf-8"))
+        except (OSError, ValueError):
+            alt = self.zuletzt()["treffer"]
+        neu = [{"id": a["id"], "titel": a["titel"], "zusatz": a.get("autor", ""), "quelle": a["quelle"]}]
+        neu += [t for t in alt if t.get("id") != a["id"]]
+        tmp = p.with_suffix(".neu")
+        tmp.write_text(json.dumps(neu[:12], ensure_ascii=False), "utf-8")
+        os.replace(tmp, p)
+
     def zuletzt(self):
+        try:
+            return {"treffer": json.loads((self.ordner / "gelesen.json").read_text("utf-8")), "fehler": []}
+        except (OSError, ValueError):
+            pass
         dateien = sorted(self.ordner.glob("artikel-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
         return {"treffer": [{"id": a["id"], "titel": a["titel"], "zusatz": a["autor"], "quelle": a["quelle"]}
                             for a in (self.lies(p.name) for p in dateien) if a], "fehler": []}
@@ -438,7 +456,9 @@ def einrichten(app, optionen, daten):
         return web.json_response(await lex.suche(q) if q else await asyncio.to_thread(lex.zuletzt))
 
     async def artikel(request):
-        return web.json_response(await lex.artikel(request.query.get("id", "")))
+        a = await lex.artikel(request.query.get("id", ""))
+        await asyncio.to_thread(lex.gelesen, a)
+        return web.json_response(a)
 
     app.router.add_get("/lexikon", suche)
     app.router.add_get("/lexikon/artikel", artikel)

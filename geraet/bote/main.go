@@ -39,6 +39,7 @@ type bote struct {
 
 	tippen       string // Stand der Tippübungen, bleibt auf dem Gerät
 	tippenSperre sync.Mutex
+	entwuerfe    string // angefangene Mails, Fragen, Nachrichten: überstehen einen Neustart von xochitl
 	pdfSperre    sync.Mutex
 }
 
@@ -77,6 +78,7 @@ func main() {
 	b.schlange = neueSchlange(filepath.Join(basis, "daten", "schlange.json"), b.reiche)
 	b.post = filepath.Join(basis, "daten", "post")
 	b.tippen = filepath.Join(basis, "daten", "tippen.json")
+	b.entwuerfe = filepath.Join(basis, "daten", "entwuerfe.json")
 	b.raeumePost()
 	os.RemoveAll(b.eingang)
 	os.MkdirAll(b.eingang, 0o700)
@@ -141,6 +143,41 @@ func (b *bote) wege() http.Handler {
 		b.tippenSperre.Lock()
 		defer b.tippenSperre.Unlock()
 		if os.WriteFile(b.tippen+".neu", d, 0o600) != nil || os.Rename(b.tippen+".neu", b.tippen) != nil {
+			fehler(w, 500, "Auf dem Gerät ist kein Platz.")
+			return
+		}
+		antwort(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("GET /entwuerfe", func(w http.ResponseWriter, r *http.Request) {
+		d, err := os.ReadFile(b.entwuerfe)
+		if err != nil || !json.Valid(d) {
+			d = []byte("{}")
+		}
+		roh(w, 200, d)
+	})
+	m.HandleFunc("POST /entwuerfe", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Bereich string          `json:"bereich"`
+			Inhalt  json.RawMessage `json:"inhalt"`
+		}
+		d, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if err != nil || len(d) >= 2<<20 || json.Unmarshal(d, &q) != nil || q.Bereich == "" {
+			fehler(w, 400, "Der Entwurf ist unlesbar.")
+			return
+		}
+		b.tippenSperre.Lock()
+		defer b.tippenSperre.Unlock()
+		alle := map[string]json.RawMessage{}
+		if a, err := os.ReadFile(b.entwuerfe); err == nil {
+			json.Unmarshal(a, &alle)
+		}
+		if len(q.Inhalt) == 0 || string(q.Inhalt) == "null" {
+			delete(alle, q.Bereich)
+		} else {
+			alle[q.Bereich] = q.Inhalt
+		}
+		neu, _ := json.Marshal(alle)
+		if schreibeSicher(b.entwuerfe, neu, 0o600) != nil {
 			fehler(w, 500, "Auf dem Gerät ist kein Platz.")
 			return
 		}
@@ -552,7 +589,7 @@ func (b *bote) uebernehmen(w http.ResponseWriter, r *http.Request) {
 			fehler(w, 409, "Dieser Text ist nicht lesbar.")
 			return
 		}
-		j, _ := json.Marshal(map[string]any{"aenderung": q.Aenderung, "seite": map[string]any{"id": seite, "rm": alt}})
+		j, _ := json.Marshal(map[string]any{"aenderung": q.Aenderung, "probe": true, "seite": map[string]any{"id": seite, "rm": alt}})
 		s, a, err := b.weiter(ctx, "POST", "claude/uebernehmen", j, kennung(r), 60*time.Second)
 		if err != nil {
 			ohneNetz(w)
@@ -569,6 +606,12 @@ func (b *bote) uebernehmen(w http.ResponseWriter, r *http.Request) {
 			log.Print("Schreiben gescheitert: ", err)
 			fehler(w, 409, "Der Text hat sich inzwischen geändert.")
 			return
+		}
+		// Erst jetzt gilt der Vorschlag als übernommen. Kommt die Meldung nicht an, wartet sie in der Schlange.
+		o := wartend{Pfad: "claude/uebernommen", Kennung: kennung(r) + "-u", Daten: json.RawMessage(`{"aenderung":` + strconv.Quote(q.Aenderung) + `}`)}
+		if s, a, err := b.reiche(ctx, o); err != nil || voruebergehend(s, a) {
+			b.schlange.dazu(o)
+			b.schlange.wecke()
 		}
 		antwort(w, 200, map[string]bool{"ok": true})
 		return

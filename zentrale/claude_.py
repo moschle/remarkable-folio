@@ -611,7 +611,7 @@ def einrichten(app, optionen, daten: Path):
         pruefen()
         frei = c.frei()
         return web.json_response({"verlauf": c.z["verlauf"], "denkt": c.z["denkt"], "frei": frei,
-                                  "zu": not c.offen() or not frei})
+                                  "zu": not c.offen() or not frei, "von": c.von})
 
     async def frage(request):
         d = await koerper(request)
@@ -669,8 +669,17 @@ def einrichten(app, optionen, daten: Path):
         except Exception as e:
             log.error("Übernehmen gescheitert: %s", type(e).__name__)
             raise Fehler(409, "Die Seite lässt sich nicht sicher ändern.") from None
-        c.entscheiden(a, "ja")
+        # Mit "probe" gilt der Vorschlag erst als übernommen, wenn das Gerät den Text geschrieben hat (uebernommen)
+        if not d.get("probe"):
+            c.entscheiden(a, "ja")
         return web.json_response({"rm": base64.b64encode(neu).decode()})
+
+    async def uebernommen(request):
+        a = c.aenderung((await koerper(request)).get("aenderung"))
+        if a["stand"] == "nein":
+            raise Fehler(409, "Die Änderung ist abgelehnt.")
+        c.entscheiden(a, "ja")
+        return web.json_response({"ok": True})
 
     async def ablehnen(request):
         a = c.aenderung((await koerper(request)).get("aenderung"))
@@ -724,6 +733,7 @@ def einrichten(app, optionen, daten: Path):
     app.router.add_get("/claude/pdf", pdf_da)
     app.router.add_put("/claude/pdf", pdf_legen)
     app.router.add_post("/claude/uebernehmen", uebernehmen)
+    app.router.add_post("/claude/uebernommen", uebernommen)
     app.router.add_post("/claude/ablehnen", ablehnen)
     app.router.add_post("/claude/neu", leeren)
     app.router.add_get("/claude/archiv", archiv)

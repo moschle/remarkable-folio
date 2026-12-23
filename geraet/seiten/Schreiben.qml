@@ -20,6 +20,9 @@ FocusScope {
     property string satz: ""
     signal zu(var entwurf)
     signal verwirf(var entwurf)
+    signal getippt(var entwurf)            // der Stand beim Schreiben, damit er einen Neustart übersteht
+    property bool bereit: false
+    function melde() { if (bereit && lage !== "wartet") getippt(entwurf()) }
     signal hinaus(string wie, string hinweis)
 
     readonly property bool frisch: antwortAuf === ""
@@ -34,6 +37,7 @@ FocusScope {
         }
         if (frisch && !anfeld.text) anfeld.forceActiveFocus()
         else feld.forceActiveFocus()
+        bereit = true
     }
     // Während die Mail hinausgeht, bleibt die Seite stehen: sonst käme die Bestätigung nie an und sie ginge ein zweites Mal hinaus
     function entwurf() { return { fach: fach, an: anfeld.text, betreff: betrefffeld.text, text: feld.text, anhaenge: anhaenge } }
@@ -76,7 +80,7 @@ FocusScope {
         if (lage === "wartet") return
         anhaenge = anhaenge.map(function(a, n) { return n === i && a.art === "text" ? Object.assign({}, a, { als: a.als === "pdf" ? "docx" : "pdf" }) : a })
     }
-    onAnhaengeChanged: if (lage === "fehler") lage = ""
+    onAnhaengeChanged: { if (lage === "fehler") lage = ""; melde() }
 
     // Vorschläge zum Wort, das gerade im Empfängerfeld steht
     property int vorwahl: 0
@@ -145,7 +149,7 @@ FocusScope {
                 font.pixelSize: 32
                 cursorDelegate: Rectangle { width: 2; color: "black"; visible: ein.activeFocus }
                 Keys.onPressed: function(ev) { ev.accepted = zeile.name !== "An" && sch.persisch.taste(ev, ein) }
-                onTextChanged: { schnell.tippt(); if (sch.lage === "fehler") sch.lage = "" }
+                onTextChanged: { schnell.tippt(); if (sch.lage === "fehler") sch.lage = ""; sch.melde() }
             }
         }
         Rectangle { width: parent.width; height: sch.stil.linie; anchors.bottom: parent.bottom; color: sch.stil.grau }
@@ -274,7 +278,7 @@ FocusScope {
             font.family: stil.schrift(text, stil.sans)
             font.pixelSize: 32
             cursorDelegate: Rectangle { width: 2; color: "black"; visible: feld.activeFocus }
-            onTextChanged: { art.tippt(); if (sch.lage === "fehler") sch.lage = "" }
+            onTextChanged: { art.tippt(); if (sch.lage === "fehler") sch.lage = ""; sch.melde() }
             Keys.onPressed: function(ev) {
                 if (sch.persisch.taste(ev, feld)) ev.accepted = true
                 else if ((ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) && stil.strg(ev)) { sch.los(); ev.accepted = true }
