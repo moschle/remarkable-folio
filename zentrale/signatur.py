@@ -52,14 +52,15 @@ class Signatur:
         return teile
 
     def unterschreibe(self, mail, adresse):
-        """EmailMessage mit reinem Text -> fertige Bytes, oder None ohne Zertifikat für diese Adresse."""
+        """EmailMessage (Text, dazu beliebige Anhänge) -> fertige Bytes, oder None ohne Zertifikat für diese Adresse."""
         teile = self.fuer(adresse)
         if not teile:
             return None
         schluessel, zertifikat, kette = teile
-        text = mail.get_content()
+        haupt = mail.get_payload(0) if mail.is_multipart() else mail  # Anhänge sind schon base64
+        text = haupt.get_content()
         fremd = sum(ord(z) > 127 for z in text) * 3 > len(text)
-        mail.set_content(text, cte="base64" if fremd else "quoted-printable")  # unterwegs darf sich kein Byte ändern
+        haupt.set_content(text, cte="base64" if fremd else "quoted-printable")  # unterwegs darf sich kein Byte ändern
         kopf, _, koerper = mail.as_bytes(policy=policy.SMTP).partition(b"\r\n\r\n")
         aussen, innen, ziel = [], [], None
         for z in kopf.split(b"\r\n"):

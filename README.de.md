@@ -2,7 +2,7 @@
 
 *English: [README.md](README.md)*
 
-Fünf Einträge in der **originalen** Seitenleiste: Kalender, Mail, Claude, Anki, Fachtexte. Kein Starter, kein zweites
+Sechs Einträge in der **originalen** Seitenleiste: Kalender, Mail, Claude, Anki, Fachtexte, Lexikon. Kein Starter, kein zweites
 System, bedienbar mit dem Type Folio. Geschrieben wird weiter im Editor von reMarkable. Schriften und Symbole nimmt
 folio vom Gerät, sie liegen nicht in diesem Repository.
 
@@ -22,13 +22,17 @@ folio vom Gerät, sie liegen nicht in diesem Repository.
 | | |
 |---|---|
 | **Kalender** | Woche aus Home Assistant, neue Termine eintragen |
-| **Mail** | mehrere IMAP-Konten in einer Liste, lesen, antworten (auf Wunsch mit S/MIME-Signatur), in den Papierkorb legen, Anhänge ablegen |
+| **Mail** | mehrere IMAP-Konten in einer Liste, lesen, antworten und neu schreiben (auf Wunsch mit S/MIME-Signatur), Notizbücher als PDF oder Word und PDFs samt Handschrift anhängen, in den Papierkorb legen, Anhänge ablegen |
 | **Claude** | Gespräch über das geöffnete Notizbuch; Änderungen schlägt es nur vor, übernommen wird erst nach deinem Ja |
 | **Anki** | Stapel als Baum zum Einklappen, Karten lernen, Abgleich mit AnkiWeb |
+| **Lexikon** | Suche in freien Fachlexika mit Quellenangabe zum Zitieren, Wikipedia nur als gekennzeichneter Rückfall; zu jedem Artikel lässt sich Claude fragen |
 | **WLAN-Anmeldung** | erscheint nur vor einer Anmeldeseite (Bibliotheken, Bahn): Text, Felder und Knöpfe ohne Browser; Seiten, die nur aus JavaScript bestehen, gehen nicht |
 | **PDF neben dem Text** | ein PDF rechts neben dem Notizbuch, in dem du schreibst (quer, neu) |
 | **Fachtexte** | Liste der PDF auf dem Heimserver, geladen wird bei Bedarf |
 | **Schreiben** (Mac) | Markdown aus einem Obsidian-Ordner und Notizbücher auf dem Gerät in beide Richtungen |
+
+Die Einträge „Filter“, „Favoriten“, „Tags“, „Import“ und „Papierkorb“ blendet folio in der Seitenleiste aus. Der Papierkorb ist dann nur
+noch über die App von reMarkable erreichbar. Wer das nicht will, nimmt die Zeilen mit `visible: false` aus `geraet/qmd/folio.qmd`.
 
 Ohne Netz zeigen die Seiten den letzten Stand; Antworten und Karten warten in einer Schlange.
 
@@ -67,7 +71,8 @@ geht folio von selbst zurück und schaltet seinen Autostart ab.
 - Claude läuft über die API und kostet je nach Nutzung. Gesendete Texte gehen an Anthropic. Ordner mit den Namen
   „Verwaltung“, „Verwaltungsunterlagen“ und „Unterlagen“ sind für Claude gesperrt.
 - Die Oberfläche ist auf Deutsch.
-- Mail, Kalender, Claude und Anki brauchen das Heimnetz: Die Zentrale ist von außen nicht erreichbar, solange du das nicht selbst einrichtest.
+- Von unterwegs geht es über [Tailscale](https://tailscale.com): Home Assistant muss in deinem Tailnet sein, dann auf dem Gerät einmal
+  `/home/root/folio/tunnel anmelden NAME_DES_HEIMSERVERS` starten und den Link öffnen. Ohne das gehen die Bereiche nur im Heimnetz.
 - Neue Notizbücher aus dem Abgleich brauchen einen Neustart der Oberfläche. Er kommt nur, wenn zehn Minuten niemand
   das Gerät benutzt hat.
 

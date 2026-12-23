@@ -25,15 +25,16 @@ Item {
         }
     }
 
-    // Abfragen fallen lassen, Aufträge (POST) laufen zu Ende
+    // Abfragen fallen lassen (Antwort 0, die Seite lädt beim nächsten Zeigen neu), Aufträge (POST) laufen zu Ende
     function ruhe() {
-        const rest = []
+        const rest = [], alt = []
         for (const e of offen) {
             if (e.post) rest.push(e)
-            else { e.tot = true; e.x.abort() }
+            else alt.push(e)
         }
         offen = rest
         uhr.running = rest.length > 0
+        for (const e of alt) { e.tot = true; e.x.abort(); e.fertig(0, null) }
     }
 
     function kennung() {
@@ -51,7 +52,8 @@ Item {
         const e = { x: x, bis: Date.now() + dauer, fertig: fertig, tot: false, post: art === "POST" }
         const text = e.post ? JSON.stringify(daten || {}) : undefined
         const marke = pfad + " " + text, alt = unklar[marke]
-        const k = alt && alt.bis > Date.now() ? alt.k : kennung()
+        const einmal = !/^\/z\/(anki\/(zurueck|abgleich|klappen)|claude\/neu)$/.test(pfad)   // diese dürfen gleich noch einmal wirken
+        const k = einmal && alt && alt.bis > Date.now() ? alt.k : kennung()
         // Ohne Antwort kann der Auftrag trotzdem angekommen sein (Mail, Termin): die Zentrale führt eine Kennung nur einmal aus
         e.merke = function(s) {
             if (!e.post) return

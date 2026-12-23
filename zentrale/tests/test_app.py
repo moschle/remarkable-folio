@@ -28,7 +28,7 @@ def test_schluessel(tmp_path):
         for falsch in ("", "x" * 32, SCHLUESSEL + "x", "ü" * 30):
             status, d = a.get("/bereiche", schluessel=falsch)
             assert status == 401 and d["fehler"]
-        assert a.get("/bereiche") == (200, {"kalender": False, "post": False, "claude": False, "anki": False, "bibliothek": False})
+        assert a.get("/bereiche") == (200, {"kalender": False, "post": False, "claude": False, "anki": False, "bibliothek": False, "lexikon": False})
         assert a.get("/gibtsnicht") == (404, {"fehler": "Nicht gefunden."})
 
 

@@ -50,7 +50,7 @@ Item {
     }
 
     onNotizbuchChanged: offen = false
-    onMoeglichChanged: if (!moeglich) blatt.weg()
+    onMoeglichChanged: if (!moeglich) blatt.weg(); else if (offen && dokument) blatt.neu()
 
     function zeige(id) {
         dokument = Library.entryForId(id)

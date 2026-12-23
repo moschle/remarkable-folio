@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 from aiohttp import web
 
-from app import Fehler
+from app import MERKEN, Fehler
 
 log = logging.getLogger("zentrale.kalender")
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -122,7 +122,13 @@ def einrichten(app, optionen, daten):
             raise Fehler(400, "Beginn oder Ende ist ungültig.") from None
         try:
             await ha("POST", "/services/calendar/create_event", json=daten_ha)
-        except (aiohttp.ClientError, TimeoutError) as e:
+        except TimeoutError:
+            # Home Assistant legt ihn oft trotzdem an: nicht von selbst wiederholen, sonst steht er doppelt da
+            log.warning("Termin: keine Antwort")
+            r = web.json_response({"fehler": "Unklar, ob angelegt. Bitte im Kalender nachsehen.", "unklar": True}, status=502)
+            r[MERKEN] = True
+            return r
+        except aiohttp.ClientError as e:
             log.warning("Termin nicht angelegt: %s", type(e).__name__)
             raise Fehler(502, "Der Termin konnte nicht angelegt werden.") from None
         return web.json_response({"ok": True})

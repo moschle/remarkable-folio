@@ -147,6 +147,7 @@ func (b *bote) vorholen() {
 		}
 		return nil, err == nil
 	}
+	var adressen time.Time
 	for {
 		time.Sleep(10 * time.Second)
 		t := time.Now()
@@ -156,6 +157,11 @@ func (b *bote) vorholen() {
 		if da {
 			hole("kalender?von=" + tag(7) + "&bis=" + tag(13))
 			hole("post?seite=1")
+			if t.Sub(adressen) > 12*time.Hour { // die Zentrale liest dafür tausende Köpfe
+				if d, _ := hole("post/adressen"); d != nil {
+					adressen = t
+				}
+			}
 			if d, _ := hole("anki"); d != nil {
 				var a struct {
 					Stapel []struct {
@@ -179,7 +185,24 @@ func (b *bote) vorholen() {
 type wartend struct {
 	Pfad    string          `json:"pfad"`
 	Kennung string          `json:"kennung"`
-	Daten   json.RawMessage `json:"daten"`
+	Daten   json.RawMessage `json:"daten,omitempty"`
+	Datei   string          `json:"datei,omitempty"`   // Mail mit Anhängen: der fertige Auftrag liegt auf der Platte
+	Entwurf json.RawMessage `json:"entwurf,omitempty"` // was die Seite braucht, um die Mail wieder zu öffnen
+}
+
+func (w wartend) groesse() int {
+	if i, err := os.Stat(w.Datei); w.Datei != "" && err == nil {
+		return int(i.Size())
+	}
+	return len(w.Daten)
+}
+
+// absage: ein Auftrag aus der Warteschlange, den die Zentrale nicht angenommen hat (oder zu dem sie etwas zu sagen hat).
+type absage struct {
+	Pfad    string          `json:"pfad"`
+	Kennung string          `json:"kennung"`
+	Satz    string          `json:"satz"`
+	Entwurf json.RawMessage `json:"entwurf,omitempty"`
 }
 
 type schlange struct {
@@ -187,10 +210,10 @@ type schlange struct {
 	datei  string
 	liste  []wartend
 	glocke chan struct{}
-	senden func(context.Context, string, string, []byte, string, time.Duration) (int, []byte, error)
+	senden func(context.Context, wartend) (int, []byte, error)
 }
 
-func neueSchlange(datei string, senden func(context.Context, string, string, []byte, string, time.Duration) (int, []byte, error)) *schlange {
+func neueSchlange(datei string, senden func(context.Context, wartend) (int, []byte, error)) *schlange {
 	s := &schlange{datei: datei, senden: senden, glocke: make(chan struct{}, 1)}
 	os.MkdirAll(filepath.Dir(datei), 0o700)
 	if d, err := os.ReadFile(datei); err == nil {
@@ -206,10 +229,10 @@ func (s *schlange) merke() {
 	}
 }
 
-func (s *schlange) dazu(p, k string, d []byte) {
+func (s *schlange) dazu(w wartend) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.liste = append(s.liste, wartend{p, k, d})
+	s.liste = append(s.liste, w)
 	s.merke()
 }
 
@@ -249,13 +272,17 @@ func (s *schlange) leere() {
 		}
 		w := s.liste[0]
 		s.mu.Unlock()
-		st, a, err := s.senden(context.Background(), "POST", w.Pfad, w.Daten, w.Kennung, 60*time.Second)
+		st, a, err := s.senden(context.Background(), w)
 		if err != nil || voruebergehend(st, a) || st == 401 {
 			return
 		}
 		if st >= 400 {
 			log.Printf("Auftrag %s abgelehnt: %d", w.Pfad, st)
 			s.verworfen(w, st)
+		}
+		s.melde(w, st, a)
+		if w.Datei != "" {
+			os.Remove(w.Datei)
 		}
 		s.mu.Lock()
 		s.liste = s.liste[1:]
@@ -271,5 +298,55 @@ func (s *schlange) verworfen(w wartend, st int) {
 		return
 	}
 	defer f.Close()
+	w.Datei = ""
 	json.NewEncoder(f).Encode(map[string]any{"zeit": time.Now().Format(time.RFC3339), "status": st, "auftrag": w})
+}
+
+func (s *schlange) absagen() []absage {
+	l := []absage{}
+	if d, err := os.ReadFile(filepath.Join(filepath.Dir(s.datei), "absagen.json")); err == nil {
+		json.Unmarshal(d, &l)
+	}
+	return l
+}
+
+// melde hebt für Mail und Kalender auf, was beim Nachsenden schiefging, bis die Seite es gezeigt hat.
+func (s *schlange) melde(w wartend, st int, a []byte) {
+	var o struct {
+		Fehler  string `json:"fehler"`
+		Hinweis string `json:"hinweis"`
+	}
+	json.Unmarshal(a, &o)
+	if st < 400 && o.Hinweis == "" || w.Pfad != "kalender" && w.Pfad != "post/neu" && w.Pfad != "post/antwort" {
+		return
+	}
+	b := absage{Pfad: w.Pfad, Kennung: w.Kennung, Satz: o.Hinweis}
+	if st >= 400 {
+		b.Satz, b.Entwurf = o.Fehler, w.Entwurf
+		if b.Entwurf == nil {
+			b.Entwurf = w.Daten
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lege(append(s.absagen(), b))
+}
+
+func (s *schlange) erledigt(kennung string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rest := []absage{}
+	for _, a := range s.absagen() {
+		if a.Kennung != kennung {
+			rest = append(rest, a)
+		}
+	}
+	s.lege(rest)
+}
+
+func (s *schlange) lege(l []absage) {
+	d, _ := json.Marshal(l)
+	if err := schreibeSicher(filepath.Join(filepath.Dir(s.datei), "absagen.json"), d, 0o600); err != nil {
+		log.Print("Absagen: ", err)
+	}
 }

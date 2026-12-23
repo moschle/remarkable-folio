@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -34,6 +36,8 @@ type eintrag struct {
 	Name      string `json:"name"`
 	Ordner    string `json:"ordner"`
 	Geaendert string `json:"geaendert"`
+	Art       string `json:"art"` // "text" oder "pdf"
+	Groesse   int64  `json:"groesse,omitempty"`
 	ms        int64
 }
 
@@ -68,10 +72,11 @@ func (d *dokumente) alle() (map[string]meta, error) {
 }
 
 // frei: nicht gelöscht, nicht im Papierkorb, nirgends in einem gesperrten Ordner, Ordnerkette vollständig.
-func frei(m map[string]meta, id string) bool {
+// Mit "alles" gelten die gesperrten Ordner nicht: Mailanhänge wählt man selbst.
+func frei(m map[string]meta, id string, alles bool) bool {
 	for i := 0; i < 50; i++ {
 		e, ok := m[id]
-		if !ok || e.Deleted || gesperrt[strings.ToLower(strings.TrimSpace(e.Name))] {
+		if !ok || e.Deleted || (!alles && gesperrt[strings.ToLower(strings.TrimSpace(e.Name))]) {
 			return false
 		}
 		if e.Eltern == "" {
@@ -82,21 +87,118 @@ func frei(m map[string]meta, id string) bool {
 	return false
 }
 
+type seitenkopf struct {
+	ID      string          `json:"id"`
+	Deleted json.RawMessage `json:"deleted"`
+	Idx     struct {
+		Value string `json:"value"`
+	} `json:"idx"` // danach ordnet das Gerät die Seiten
+}
+
+type blatt struct {
+	PDF   int    `json:"pdf"` // Seite im PDF, -1: auf dem Gerät eingefügt
+	RM    []byte `json:"rm,omitempty"`
+	Weg   bool   `json:"weg,omitempty"` // am Gerät gelöscht
+	datei string
+}
+
+// schreibePDF hängt PDF und Handschrift als Teil eines JSON-Objekts an, ohne sie ganz in den Speicher zu holen.
+func (d *dokumente) schreibePDF(w *bufio.Writer, id string, l []blatt) error {
+	f, err := os.Open(d.pdf(id))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	w.WriteString(`,"pdf":"`)
+	k := base64.NewEncoder(base64.StdEncoding, w)
+	if _, err := io.Copy(k, f); err != nil {
+		return err
+	}
+	k.Close()
+	w.WriteString(`","blaetter":[`)
+	for i, b := range l {
+		if i > 0 {
+			w.WriteByte(',')
+		}
+		if b.datei != "" {
+			if b.RM, err = os.ReadFile(b.datei); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		j, _ := json.Marshal(b)
+		w.Write(j)
+	}
+	w.WriteByte(']')
+	return nil
+}
+
+// blaetter liefert die Seiten eines PDFs in der Reihenfolge des Geräts samt Handschrift.
+func (d *dokumente) blaetter(id string) ([]blatt, error) {
+	roh, err := os.ReadFile(filepath.Join(d.dir, id+".content"))
+	if err != nil {
+		return nil, err
+	}
+	var c struct {
+		CPages struct {
+			Pages []struct {
+				seitenkopf
+				Redir *struct {
+					Value int `json:"value"`
+				} `json:"redir"`
+			} `json:"pages"`
+		} `json:"cPages"`
+		Pages []string `json:"pages"`
+		Karte []int    `json:"redirectionPageMap"`
+	}
+	if err := json.Unmarshal(roh, &c); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(c.CPages.Pages, func(i, j int) bool { return c.CPages.Pages[i].Idx.Value < c.CPages.Pages[j].Idx.Value })
+	l := []blatt{}
+	dazu := func(s string, n int) {
+		b := blatt{PDF: n}
+		if uuidForm.MatchString(s) {
+			b.datei = filepath.Join(d.dir, id, s+".rm")
+		}
+		l = append(l, b)
+	}
+	for _, s := range c.CPages.Pages {
+		n := -1
+		if s.Redir != nil {
+			n = s.Redir.Value
+		}
+		if s.Deleted != nil {
+			if n >= 0 { // die Zentrale soll wissen, dass diese Seite mit Absicht fehlt
+				l = append(l, blatt{PDF: n, Weg: true})
+			}
+			continue
+		}
+		dazu(s.ID, n)
+	}
+	if len(c.CPages.Pages) == 0 {
+		for i, s := range c.Pages {
+			if i < len(c.Karte) {
+				i = c.Karte[i]
+			}
+			dazu(s, i)
+		}
+	}
+	return l, nil
+}
+
 func (d *dokumente) seitenliste(id string) []string {
 	roh, err := os.ReadFile(filepath.Join(d.dir, id+".content"))
 	var c struct {
 		Art    string `json:"fileType"`
 		CPages struct {
-			Pages []struct {
-				ID      string          `json:"id"`
-				Deleted json.RawMessage `json:"deleted"`
-			} `json:"pages"`
+			Pages []seitenkopf `json:"pages"`
 		} `json:"cPages"`
 		Pages []string `json:"pages"`
 	}
 	if err != nil || json.Unmarshal(roh, &c) != nil || (c.Art != "notebook" && c.Art != "") {
 		return nil
 	}
+	sort.SliceStable(c.CPages.Pages, func(i, j int) bool { return c.CPages.Pages[i].Idx.Value < c.CPages.Pages[j].Idx.Value })
 	l := []string{}
 	for _, s := range c.CPages.Pages {
 		if s.Deleted == nil && uuidForm.MatchString(s.ID) {
@@ -140,18 +242,19 @@ func hatText(pfad string) bool {
 	}
 }
 
-func (d *dokumente) liste(n int) ([]eintrag, error) {
+// liste nennt die zuletzt bearbeiteten Notizbücher mit getipptem Text; für Mailanhänge auch die PDFs und alle Ordner.
+func (d *dokumente) liste(n int, mail bool) ([]eintrag, error) {
 	m, err := d.alle()
 	if err != nil {
 		return nil, err
 	}
 	l := []eintrag{}
 	for id, e := range m {
-		if e.Typ != "DocumentType" || !uuidForm.MatchString(id) || !frei(m, id) {
+		if e.Typ != "DocumentType" || !uuidForm.MatchString(id) || !frei(m, id, mail) {
 			continue
 		}
 		ms, _ := strconv.ParseInt(e.Zeit, 10, 64)
-		l = append(l, eintrag{id, e.Name, m[e.Eltern].Name, time.UnixMilli(ms).Format("2006-01-02T15:04"), ms})
+		l = append(l, eintrag{id, e.Name, m[e.Eltern].Name, time.UnixMilli(ms).Format("2006-01-02T15:04"), "text", 0, ms})
 	}
 	sort.Slice(l, func(i, j int) bool { return l[i].ms > l[j].ms })
 	aus := []eintrag{}
@@ -159,8 +262,20 @@ func (d *dokumente) liste(n int) ([]eintrag, error) {
 		if len(aus) == n {
 			break
 		}
+		if i, err := os.Stat(d.pdf(e.ID)); err == nil {
+			if mail {
+				e.Art, e.Groesse = "pdf", i.Size()
+				aus = append(aus, e)
+			}
+			continue
+		}
 		for _, s := range d.seitenliste(e.ID) {
-			if hatText(filepath.Join(d.dir, e.ID, s+".rm")) {
+			if mail {
+				if _, err := os.Stat(filepath.Join(d.dir, e.ID, s+".rm")); err == nil {
+					aus = append(aus, e)
+					break
+				}
+			} else if hatText(filepath.Join(d.dir, e.ID, s+".rm")) {
 				aus = append(aus, e)
 				break
 			}
@@ -169,26 +284,32 @@ func (d *dokumente) liste(n int) ([]eintrag, error) {
 	return aus, nil
 }
 
-func (d *dokumente) erlaubt(id string) (meta, error) {
+func (d *dokumente) pdf(id string) string { return filepath.Join(d.dir, id+".pdf") }
+
+func (d *dokumente) erlaubt(id string, alles bool) (meta, error) {
 	m, err := d.alle()
-	if err != nil || !uuidForm.MatchString(id) || !frei(m, id) || m[id].Typ != "DocumentType" {
+	if err != nil || !uuidForm.MatchString(id) || !frei(m, id, alles) || m[id].Typ != "DocumentType" {
 		return meta{}, errGesperrt
 	}
 	return m[id], nil
 }
 
-func (d *dokumente) seiten(id string) (*dokument, error) {
-	e, err := d.erlaubt(id)
+// seiten liefert die Seiten mit getipptem Text; für Mailanhänge (alles) auch die nur beschriebenen.
+func (d *dokumente) seiten(id string, alles bool) (*dokument, error) {
+	e, err := d.erlaubt(id, alles)
 	if err != nil {
 		return nil, err
 	}
 	o := &dokument{ID: id, Name: e.Name, Seiten: []seite{}}
 	for _, s := range d.seitenliste(id) {
 		p := filepath.Join(d.dir, id, s+".rm")
-		if !hatText(p) {
+		if !alles && !hatText(p) {
 			continue
 		}
 		roh, err := os.ReadFile(p)
+		if alles && os.IsNotExist(err) {
+			continue // nie beschrieben
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -198,7 +319,7 @@ func (d *dokumente) seiten(id string) (*dokument, error) {
 }
 
 func (d *dokumente) seite(id, s string) ([]byte, error) {
-	if _, err := d.erlaubt(id); err != nil || !uuidForm.MatchString(s) {
+	if _, err := d.erlaubt(id, false); err != nil || !uuidForm.MatchString(s) {
 		return nil, errGesperrt
 	}
 	return os.ReadFile(filepath.Join(d.dir, id, s+".rm"))

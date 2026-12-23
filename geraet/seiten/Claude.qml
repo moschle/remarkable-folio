@@ -6,7 +6,9 @@ FocusScope {
     required property Netz netz
     property bool aktiv: false
     signal schliessen()
+    signal zurueck(string ziel)
 
+    property string herkunft: ""           // Bereich, aus dem die Beilage kam: Esc führt einmal dorthin
     property string ansicht: "gespraech"   // "gespraech" | "dokumente"
     property var verlauf: []
     property bool denkt: false
@@ -16,7 +18,9 @@ FocusScope {
     property bool hat: false
     property string lage: ""
     property string satz: ""
-    property var dokument: null            // { id, name }
+    property var dokument: null            // { id, name }: eigener Text
+    property var beilage: null             // { id, name }: Lexikonartikel, gilt nur für dieses Gespräch
+    readonly property var dabei: beilage || dokument
     property var dokumente: []
     property string dokLage: ""
     property int dokSel: 0
@@ -24,7 +28,11 @@ FocusScope {
     property int wahl: 0                   // 0 Haken, 1 Kreuz
     property string offene: ""             // jüngste offene Änderung
 
-    onAktivChanged: if (aktiv) lade()
+    onAktivChanged: {
+        if (!aktiv) return
+        lade()
+        if (ansicht === "dokumente" && dokLage !== "") waehleDokument()
+    }
     Component.onCompleted: if (aktiv) lade()
 
     Timer { interval: 2000; repeat: true; running: cl.aktiv && cl.denkt; onTriggered: cl.lade() }
@@ -48,7 +56,19 @@ FocusScope {
         frei = o.frei === undefined ? -1 : o.frei
         hat = true
         blatt.amEnde = true
-        verlauf = denkt ? v.concat([{ wer: "claude", text: "…" }]) : v
+        const kurz = v.slice(-40)          // mehr baut das Gerät bei jeder Antwort nur langsamer auf
+        verlauf = denkt ? kurz.concat([{ wer: "claude", text: "…" }]) : kurz
+    }
+    function lege(d, woher) {
+        beilage = d
+        herkunft = woher
+        ansicht = "gespraech"
+        fokus = "eingabe"
+    }
+    function hinaus() {
+        const h = herkunft
+        herkunft = ""
+        if (h) zurueck(h); else schliessen()
     }
     function frage(t) {
         t = t.trim()
@@ -56,10 +76,10 @@ FocusScope {
         const alt = verlauf
         blatt.amEnde = true
         verlauf = alt.concat([{ wer: "ich", text: t }, { wer: "claude", text: "…" }])
-        bild = ""
+        bild = "x"                         // nicht noch einmal den alten Vorrat zeigen
         denkt = true
         lage = ""
-        netz.sende("/claude/frage", { text: t, dokument: dokument ? dokument.id : null }, function(s, o) {
+        netz.sende("/claude/frage", { text: t, dokument: dabei ? dabei.id : null }, function(s, o) {
             if (s === 200 || s === 202) return
             denkt = false
             verlauf = alt
@@ -80,7 +100,8 @@ FocusScope {
         }, 120000)
     }
     function leere() {
-        netz.sende("/z/claude/neu", {}, function(s, o) { bild = ""; lade() })
+        beilage = null
+        netz.sende("/z/claude/neu", {}, function(s, o) { bild = "x"; lade() })
     }
     function waehleDokument() {
         ansicht = "dokumente"
@@ -90,7 +111,7 @@ FocusScope {
                 dokumente = o
                 dokLage = ""
                 let i = 0
-                if (dokument) for (let j = 0; j < o.length; j++) if (o[j].id === dokument.id) i = j + 1
+                if (dokument && !beilage) for (let j = 0; j < o.length; j++) if (o[j].id === dokument.id) i = j + 1
                 dokSel = i
             } else dokLage = s === 0 || s === 503 ? "netz" : "fehler"
         })
@@ -129,7 +150,7 @@ FocusScope {
         Kopf {
             stil: cl.stil
             titel: "Claude"
-            neben: cl.lage === "fehler" && cl.satz ? cl.satz : (cl.dokument ? cl.dokument.name : "") + (cl.dokument && cl.frei >= 0 && !cl.zu ? "  ·  " : "") + (cl.frei >= 0 && !cl.zu ? cl.frei + " min" : "")
+            neben: cl.lage === "fehler" && cl.satz ? cl.satz : (cl.dabei ? cl.dabei.name : "") + (cl.dabei && cl.frei >= 0 && !cl.zu ? "  ·  " : "") + (cl.frei >= 0 && !cl.zu ? cl.frei + " min" : "")
             lage: cl.lage === "laden" ? (cl.hat ? "" : "wartet") : cl.lage === "einrichten" ? "" : cl.lage
             taten: [{ s: "document", n: "dok" }, { s: "plus", n: "neu", aus: cl.verlauf.length === 0 }]
             onTat: function(n) { if (n === "dok") cl.waehleDokument(); else cl.leere() }
@@ -298,6 +319,7 @@ FocusScope {
                             else if (cl.frage(feld.text)) feld.text = ""
                             ev.accepted = true
                         } else if (k === Qt.Key_Tab || k === Qt.Key_Backtab) { cl.tab(); ev.accepted = true }
+                        else if (k === Qt.Key_D && stil.strg(ev)) { cl.waehleDokument(); ev.accepted = true }
                         else if (k === Qt.Key_PageUp) { blatt.zurueck(); ev.accepted = true }
                         else if (k === Qt.Key_PageDown) { blatt.vor(); ev.accepted = true }
                         else if (k === Qt.Key_Up && feld.cursorRectangle.y < 4) { blatt.zurueck(); ev.accepted = true }
@@ -335,8 +357,10 @@ FocusScope {
             if (k === Qt.Key_Left || k === Qt.Key_Right) wahl = 1 - wahl
             else if (k === Qt.Key_Return || k === Qt.Key_Enter) entscheide(offene, wahl === 0)
             else if (k === Qt.Key_Escape) fokus = "eingabe"
+            else if (ev.text > " " && !stil.strg(ev)) { fokus = "eingabe"; feld.forceActiveFocus(); feld.insert(feld.cursorPosition, ev.text) }
             else ev.accepted = false
-        } else if (k === Qt.Key_Escape) schliessen()
+        } else if (k === Qt.Key_Escape) hinaus()
+        else if (k === Qt.Key_D && stil.strg(ev)) waehleDokument()
         else if (zu && (k === Qt.Key_Up || k === Qt.Key_Left)) blatt.zurueck()
         else if (zu && (k === Qt.Key_Down || k === Qt.Key_Right || k === Qt.Key_Space)) blatt.vor()
         else ev.accepted = false
@@ -350,13 +374,14 @@ FocusScope {
         sourceComponent: FocusScope {
             id: dv
             focus: true
-            readonly property int je: 9
+            readonly property int je: Math.max(1, Math.floor((height - stil.kopf - stil.fuss) / 104))
             readonly property var alle: [{ id: "", name: "" }].concat(cl.dokumente)
             readonly property int seite: Math.floor(cl.dokSel / je)
             readonly property int seiten: Math.ceil(alle.length / je)
             function nimm(i) {
                 const d = alle[i]
                 if (!d) return
+                cl.beilage = null
                 cl.dokument = d.id ? { id: d.id, name: d.name } : null
                 cl.ansicht = "gespraech"
             }
@@ -376,9 +401,9 @@ FocusScope {
             Kopf {
                 stil: cl.stil
                 symbol: "document"
-                titel: cl.dokument ? cl.dokument.name : "Claude"
+                titel: cl.dabei ? cl.dabei.name : "Claude"
                 lage: cl.dokLage === "laden" ? "wartet" : cl.dokLage
-                taten: [{ s: "chevron_left", n: "vor", aus: dv.seite === 0 }, { s: "chevron_right", n: "nach", aus: dv.seite >= dv.seiten - 1 }, { s: "arrow_left", n: "zu" }]
+                taten: [{ s: "arrow_left", n: "zu" }, { s: "chevron_left", n: "vor", aus: dv.seite === 0 }, { s: "chevron_right", n: "nach", aus: dv.seite >= dv.seiten - 1 }]
                 onTat: function(n) {
                     if (n === "vor") dv.geh(-dv.je)
                     else if (n === "nach") dv.geh(dv.je)
@@ -390,7 +415,7 @@ FocusScope {
                 y: stil.kopf
                 width: parent.width
                 height: parent.height - stil.kopf - stil.fuss
-                readonly property int reihe: Math.min(124, Math.floor(height / dv.je))
+                readonly property int reihe: 104
                 Repeater {
                     model: dv.alle.slice(dv.seite * dv.je, dv.seite * dv.je + dv.je)
                     Item {

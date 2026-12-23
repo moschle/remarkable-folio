@@ -10,12 +10,6 @@ Rectangle {
     readonly property int kopf: 114
 
     Image { x: 40; y: 33; source: "qrc:/ark/icons/burger"; sourceSize.width: 48; sourceSize.height: 48 }
-    Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: 36
-        text: "reMarkable"
-        font.family: "reMarkable Sans"; font.pixelSize: 34; font.weight: Font.Medium
-    }
     Row {
         anchors.right: parent.right; anchors.rightMargin: 32
         y: 37; spacing: 16
@@ -30,5 +24,6 @@ Rectangle {
         height: parent.height - rahmen.kopf
         focus: true
         onSchliessen: rahmen.zu++
+        onGehe: function(ziel) { seite = ziel }
     }
 }

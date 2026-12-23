@@ -18,7 +18,7 @@ if __name__ == "__main__":
     sys.modules["app"] = sys.modules["__main__"]
 
 log = logging.getLogger("zentrale")
-MODULE = ("kalender", "post", "claude_", "anki_", "bibliothek")
+MODULE = ("kalender", "post", "claude_", "anki_", "bibliothek", "lexikon")
 MERKDAUER = 7 * 24 * 3600
 MERKEN = web.ResponseKey("merken", bool)
 

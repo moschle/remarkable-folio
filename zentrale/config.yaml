@@ -1,5 +1,5 @@
 name: reMarkable-Zentrale
-version: "0.3.6"
+version: "0.3.10"
 slug: remarkable_zentrale
 description: Kalender, Post, Claude und Anki für das reMarkable
 arch:

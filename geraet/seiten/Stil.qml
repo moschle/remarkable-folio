@@ -27,7 +27,13 @@ QtObject {
     // Das Type Folio hat kein Esc; Strg+W schließt wie im Original
     function strg(ev) { return (ev.modifiers & (Qt.ControlModifier | Qt.MetaModifier)) !== 0 }
     function taste(ev) { return ev.key === Qt.Key_W && strg(ev) ? Qt.Key_Escape : ev.key }
-    function schrift(t, sonst) { return t && arabisch.test(t) ? persisch : sonst }
+    // Vazirmatn nur für überwiegend persischen Text; einzelne Wörter ersetzt Qt Zeichen für Zeichen
+    function schrift(t, sonst) {
+        if (!t || !arabisch.test(t)) return sonst
+        let a = 0, l = 0
+        for (const z of t.substr(0, 2000)) if (arabisch.test(z)) a++; else if (/[A-Za-zÀ-ɏ]/.test(z)) l++
+        return a > l ? persisch : sonst
+    }
     function rtl(t) { return !!t && arabisch.test(t.substr(0, 40)) }
     function zwei(n) { return n < 10 ? "0" + n : "" + n }
     function iso(d) { return d.getFullYear() + "-" + zwei(d.getMonth() + 1) + "-" + zwei(d.getDate()) }

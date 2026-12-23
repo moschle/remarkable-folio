@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import email
 import email.utils
 import hashlib
@@ -8,10 +10,8 @@ import json
 import logging
 import os
 import re
-import signal
 import smtplib
 import ssl
-import subprocess
 import tempfile
 import threading
 import time
@@ -28,9 +28,11 @@ from zoneinfo import ZoneInfo
 
 from aiohttp import web
 
+from anlage import ART, Unlesbar, baue, wandle
 from app import MERKEN, Fehler
 from signatur import Signatur, Unbrauchbar
 from signatur import adressen as adressen_im
+from tinte import AltesFormat, haenge_an, hat_text, lies, mit_tinte, nur_tinte
 
 log = logging.getLogger("zentrale.post")
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -44,6 +46,8 @@ ORDNER = {  # Kennzeichen nach RFC 6154, sonst übliche Namen
 VORRAT_S = 60
 FRIST = 20
 MAX_MAIL = 60 * 1024 * 1024
+MAX_ANHANG = 18 * 1024 * 1024  # als base64 rund 25 MB, mehr nehmen viele Postfächer nicht an
+KEIN_MENSCH = re.compile(r"no.?reply|do.?not.?reply|mailer-daemon|bounce|newsletter", re.I)
 WORD = (".doc", ".docx", ".odt", ".rtf")
 BILD = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp")
 imaplib._MAXLINE = 10_000_000
@@ -106,6 +110,14 @@ def rohkopf(msg, name):
 
 def kopf(msg, name):
     return " ".join(wortdekode(rohkopf(msg, name)).split())
+
+
+def antwortziele(msg, konto):
+    """An den Absender; bei einer selbst geschriebenen Mail an die damaligen Empfänger."""
+    von = adressen(msg, "From")
+    if any(a.lower() == konto["adresse"].lower() for _, a in von):
+        return adressen(msg, "To") or von
+    return adressen(msg, "Reply-To") or von
 
 
 def adressen(msg, name):
@@ -423,16 +435,7 @@ def als_pdf(name, typ, daten):
             quelle = Path(ordner, "anhang" + (endung if endung in WORD else ".docx"))
             quelle.write_bytes(daten)
             try:
-                p = subprocess.Popen(
-                    ["soffice", f"-env:UserInstallation=file://{ordner}/profil", "--headless", "--norestore",
-                     "--convert-to", "pdf", "--outdir", ordner, str(quelle)],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-                try:
-                    p.wait(90)
-                except subprocess.TimeoutExpired:
-                    os.killpg(p.pid, signal.SIGKILL)
-                    p.wait()
-                return quelle.with_suffix(".pdf").read_bytes()
+                return wandle(quelle, "pdf")
             except OSError:
                 raise Fehler(422, "Das Dokument ließ sich nicht umwandeln.") from None
     raise Fehler(422, "Diese Datei lässt sich nicht als PDF zeigen.")
@@ -469,6 +472,83 @@ def ablegen(ordner, name, daten):
 
 
 # ---------- Konten, IMAP, SMTP
+
+ADRESSE = re.compile(r"[^\s@<>,;:\"()\[\]]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+", re.I | re.A)
+
+
+def empfaenger(an):
+    """"a@x.de, b@y.de" -> Liste ohne Doppelte."""
+    erg = list(dict.fromkeys(a for a in re.split(r"[\s,;]+", an) if a))
+    falsch = next((a for a in erg if not ADRESSE.fullmatch(a)), None)
+    if falsch or not erg:
+        raise Fehler(422, f"Die Adresse {falsch} ist ungültig." if falsch else "Der Empfänger fehlt.")
+    if len(erg) > 20:
+        raise Fehler(422, "Das sind zu viele Empfänger.")
+    return erg
+
+
+def notizbuch(name, seiten, art):
+    """Getippter Text, dahinter die Seiten mit Handschrift."""
+    try:
+        baeume = [lies(s) for s in seiten]
+        tinte = nur_tinte(seiten)
+    except AltesFormat:
+        raise Unlesbar(f"Die Notizen in „{name}“ sind im alten Format.") from None
+    except Exception:
+        raise Unlesbar(f"„{name}“ ist nicht lesbar.") from None
+    if tinte and art != "pdf":
+        raise Unlesbar(f"„{name}“ hat Handschrift und geht nur als PDF.")
+    text = [s for s, b in zip(seiten, baeume) if b and hat_text(b)]
+    if tinte and not text:
+        return tinte
+    daten = baue(name, text, art)
+    return haenge_an(daten, tinte) if tinte else daten
+
+
+def anlagen(liste):
+    """Auftrag des Boten -> [(Dateiname, Bytes, Art)]; Texte werden hier zu PDF oder Word."""
+    erg, namen = [], set()
+    if not isinstance(liste, list) or len(liste) > 20:
+        raise Fehler(400, "Die Anhänge sind ungültig.")
+    for a in liste:
+        try:
+            name, art = str(a["name"]), a["art"]
+            if art not in ART:
+                raise ValueError
+            if a.get("pdf"):
+                daten, art = base64.b64decode(a["pdf"], validate=True), "pdf"
+                if not daten.startswith(b"%PDF"):
+                    raise ValueError
+                if a.get("blaetter"):
+                    blaetter = [(None if b["pdf"] < 0 else b["pdf"], base64.b64decode(b.get("rm") or "", validate=True) or None)
+                                for b in a["blaetter"] if not b.get("weg")]
+                    weg = {b["pdf"] for b in a["blaetter"] if b.get("weg")}
+                    try:
+                        daten = mit_tinte(daten, blaetter, lambda rm: baue(name, [rm], "pdf"), weg)
+                    except AltesFormat:
+                        raise Unlesbar(f"Die Notizen in „{name}“ sind im alten Format.") from None
+                    except Exception as e:
+                        if any(rm for _, rm in blaetter):  # lieber nicht senden als ohne die Notizen
+                            log.error("Handschrift nicht eingesetzt: %s", type(e).__name__)
+                            raise Unlesbar(f"Die Handschrift in „{name}“ lässt sich nicht einsetzen.") from None
+            else:
+                daten = notizbuch(name, [base64.b64decode(s["rm"], validate=True) for s in a["seiten"]], art)
+        except Unlesbar as e:
+            raise Fehler(422, str(e)) from None
+        except (KeyError, TypeError, ValueError, AttributeError, binascii.Error):
+            raise Fehler(400, "Ein Anhang ist unlesbar.") from None
+        if name.lower().endswith("." + art):
+            name = name[:-len(art) - 1]
+        stamm = sicherer_name(name.replace("/", "-").replace("\\", "-") + ".x")[0]
+        n = 1
+        while (datei := f"{stamm}{f' ({n})' if n > 1 else ''}.{art}").lower() in namen:
+            n += 1
+        namen.add(datei.lower())
+        erg.append((datei, daten, art))
+    if sum(len(d) for _, d, _ in erg) > MAX_ANHANG:
+        raise Fehler(422, "Die Anhänge sind zusammen größer als 18 MB.")
+    return erg
+
 
 def konten(optionen):
     erg = {}
@@ -677,7 +757,7 @@ class Post:
                     for nr, (name, typ, daten) in enumerate(anhangsliste(msg), 1)]
         return {"id": mid, "konto": konto["name"], "von": von, "adresse": adresse,
                 "an": ", ".join(n or x for n, x in adressen(msg, "To")), "betreff": kopf(msg, "Subject"),
-                "antwort_an": ", ".join(x for _, x in adressen(msg, "Reply-To") or adressen(msg, "From")),
+                "antwort_an": ", ".join(x for _, x in antwortziele(msg, konto)),
                 "signiert": self.signiert(konto), "zeit": ortszeit(msg, intern), "absaetze": a, "frueher": f, "anhaenge": anhaenge}
 
     def signiert(self, konto):
@@ -730,10 +810,10 @@ class Post:
         with self.schloss:
             self.mails.pop(mid, None)
 
-    def antwort(self, mid, text, begonnen=lambda an: None):
+    def antwort(self, mid, text, begonnen=lambda an: None, anhaenge=()):
         """-> Antwortdaten. begonnen(True) kurz vor dem Versand, begonnen(False), wenn sicher nichts hinausging."""
         konto, msg, _, _ = self.holen(mid)
-        ziele = adressen(msg, "Reply-To") or adressen(msg, "From")
+        ziele = antwortziele(msg, konto)
         if not ziele:
             raise Fehler(422, "Diese Mail hat keine Antwortadresse.")
         neu = EmailMessage()
@@ -751,20 +831,56 @@ class Post:
             bezug = re.findall(r"<[^<>\s]+>", rohkopf(msg, "References") or rohkopf(msg, "In-Reply-To"))
             neu["In-Reply-To"] = ids[0]
             neu["References"] = " ".join(bezug[-20:] + ids[:1])
+        an = [a for _, a in ziele]
+
+        def danach(fertig):
+            _, art, _, uid = self.finden(mid)
+            with imap(konto, self.name(konto, art) or "INBOX", nur_lesen=False) as m:
+                m.uid("STORE", str(uid), "+FLAGS.SILENT", "(\\Answered \\Seen)")
+                self.kopie(konto, m, fertig)
+        return self.hinaus(konto, neu, text, anhaenge, an, begonnen, danach)
+
+    def absenderkonto(self):
+        """Neue Mails gehen aus dem Konto mit Signatur hinaus, sonst aus dem ersten."""
+        return next((k for k in self.konten.values() if self.signiert(k)), next(iter(self.konten.values())))
+
+    def neue(self, an, betreff, text, begonnen=lambda an: None, anhaenge=()):
+        konto = self.absenderkonto()
+        ziele = empfaenger(an)
+        neu = EmailMessage()
+        neu["From"] = konto["adresse"]
+        try:
+            neu["To"] = ", ".join(ziele)
+            neu["Subject"] = " ".join(betreff.split())
+        except ValueError:
+            raise Fehler(422, "Die Adresse ist fehlerhaft.") from None
+        neu["Date"] = email.utils.localtime()
+        neu["Message-ID"] = email.utils.make_msgid(domain=konto["adresse"].rsplit("@", 1)[-1])
+
+        def danach(fertig):
+            with imap(konto) as m:
+                self.kopie(konto, m, fertig)
+        return self.hinaus(konto, neu, text, anhaenge, ziele, begonnen, danach)
+
+    def hinaus(self, konto, neu, text, anhaenge, ziele, begonnen, danach):
+        """Text und Anhänge einsetzen, unterschreiben, senden, Kopie ablegen."""
         neu.set_content(text)
+        for name, daten, art in anhaenge:
+            neu.add_attachment(daten, maintype=ART[art][0], subtype=ART[art][1], filename=name)
         try:
             neu = self.signatur and self.signatur.unterschreibe(neu, konto["adresse"]) or neu
         except Unbrauchbar as e:
             raise Fehler(409, str(e)) from None
-        an = ", ".join(a for _, a in ziele)
-        self.senden(konto, neu, [a for _, a in ziele], begonnen)
-        ok = {"ok": True, "an": an}
+        weg = self.senden(konto, neu, ziele, begonnen) or []
+        ok = {"ok": True, "an": ", ".join(z for z in ziele if z not in weg)}
         # ab hier ist die Mail raus: nichts darf mehr als Fehler enden
         try:
-            self.nachbereiten(konto, mid, neu)
+            danach(neu)
         except Exception as e:
             log.warning("Konto %s, Gesendet-Kopie: %s", konto["name"], type(e).__name__)
             ok["hinweis"] = "Gesendet, aber ohne Kopie im Gesendet-Ordner."
+        if weg:
+            ok["hinweis"] = "Nicht zugestellt an " + ", ".join(weg)
         return ok
 
     def senden(self, konto, neu, ziele, begonnen=lambda an: None):
@@ -783,9 +899,9 @@ class Post:
                 begonnen(True)
                 unklar = True
                 if isinstance(neu, bytes):  # unterschrieben: genau diese Bytes
-                    s.sendmail(konto["adresse"], ziele, neu)
+                    abgelehnt = s.sendmail(konto["adresse"], ziele, neu)
                 else:
-                    s.send_message(neu, from_addr=konto["adresse"], to_addrs=ziele)
+                    abgelehnt = s.send_message(neu, from_addr=konto["adresse"], to_addrs=ziele)
             finally:
                 try:
                     s.quit()
@@ -793,7 +909,7 @@ class Post:
                     s.close()
         except (OSError, smtplib.SMTPException, ValueError) as e:
             log.warning("Konto %s, Versand: %s", konto["name"], type(e).__name__)
-            abgebrochen = isinstance(e, (smtplib.SMTPServerDisconnected, TimeoutError, ConnectionError))
+            abgebrochen = isinstance(e, smtplib.SMTPServerDisconnected) or isinstance(e, OSError) and not isinstance(e, smtplib.SMTPException)
             if unklar and abgebrochen:
                 raise Fehler(502, "Unklar, ob gesendet. Bitte im Gesendet-Ordner nachsehen.", unklar=True) from None
             begonnen(False)
@@ -803,21 +919,49 @@ class Post:
             if isinstance(e, ValueError) or codes and all(c >= 500 for c in codes):
                 raise Fehler(422, "Der Mailserver nimmt die Antwort nicht an.") from None
             raise Fehler(502, "Die Antwort wurde nicht gesendet.") from None
+        return list(abgelehnt or ())
 
-    def nachbereiten(self, konto, mid, neu):
-        _, art, _, uid = self.finden(mid)
-        with imap(konto, self.name(konto, art) or "INBOX", nur_lesen=False) as m:
-            m.uid("STORE", str(uid), "+FLAGS.SILENT", "(\\Answered \\Seen)")
-            self.vergessen(konto["id"])
-            if "gmail" in konto["imap"] or "googlemail" in konto["imap"]:
-                return  # Gmail legt die Kopie selbst ab
-            ordner = ordnername(m, "gesendet")
-            if not ordner:
-                raise imaplib.IMAP4.error("kein Gesendet-Ordner")
-            typ, _ = m.append(ordner, "\\Seen", imaplib.Time2Internaldate(time.time()),
-                              neu if isinstance(neu, bytes) else neu.as_bytes(policy=policy.SMTP))
-            if typ != "OK":
-                raise imaplib.IMAP4.error("append")
+    def kopie(self, konto, m, neu):
+        self.vergessen(konto["id"])
+        if "gmail" in konto["imap"] or "googlemail" in konto["imap"]:
+            return  # Gmail legt die Kopie selbst ab
+        ordner = ordnername(m, "gesendet")
+        if not ordner:
+            raise imaplib.IMAP4.error("kein Gesendet-Ordner")
+        typ, _ = m.append(ordner, "\\Seen", imaplib.Time2Internaldate(time.time()),
+                          neu if isinstance(neu, bytes) else neu.as_bytes(policy=policy.SMTP))
+        if typ != "OK":
+            raise imaplib.IMAP4.error("append")
+
+    def bekannte(self):
+        """Adressen aus den letzten Mails: zuerst, wem oft geschrieben wurde, dann, wer zuletzt schrieb."""
+        eigene = {k["adresse"].lower() for k in self.konten.values()}
+        namen, rang = {}, {}
+        for kid, konto in self.konten.items():
+            for art in ("gesendet", "eingang"):
+                try:
+                    ordner = self.name(konto, art)
+                    if not ordner:
+                        continue
+                    with imap(konto, ordner) as m:
+                        if not m.anzahl:
+                            continue
+                        _, daten = m.fetch(f"{max(1, m.anzahl - 1999)}:*", "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO CC)])")
+                except (OSError, imaplib.IMAP4.error) as e:
+                    log.warning("Konto %s, Adressen: %s", konto["name"], type(e).__name__)
+                    continue
+                for nr, (_, roh) in enumerate(fetch_teilen(daten)):
+                    msg = email.message_from_bytes(roh, policy=policy.compat32)
+                    for feld in ("To", "Cc") if art == "gesendet" else ("From",):
+                        for name, adresse in adressen(msg, feld):
+                            a = adresse.lower()
+                            if a in eigene or KEIN_MENSCH.search(a) or not ADRESSE.fullmatch(a):
+                                continue
+                            if name and name.lower() != a:
+                                namen[a] = name
+                            alt = rang.get(a, (0, 0))
+                            rang[a] = (alt[0] + (art == "gesendet"), max(alt[1], nr))
+        return [{"name": namen.get(a, ""), "adresse": a} for a in sorted(rang, key=rang.get, reverse=True)[:1500]]
 
     def stand(self, kid, art):
         """-> (Vorratseintrag, gescheitert); bei Ausfall der letzte bekannte Stand."""
@@ -931,21 +1075,36 @@ def einrichten(app, optionen, daten):
             os.fsync(f.fileno())
         os.replace(neu, versand)
 
-    async def antwort(request):
-        d = await rumpf(request)
-        text = d.get("text")
-        if not isinstance(text, str) or not text.strip():
-            raise Fehler(400, "Die Antwort ist leer.")
+    async def absenden(request, d, versenden):
+        """versenden(text, begonnen, anhaenge) höchstens einmal je Kennung."""
+        text = d.get("text") or ""
         kennung = request.headers.get("X-Kennung", "")
         try:
             if kennung in begonnene():
                 raise Fehler(502, "Unklar, ob gesendet. Bitte im Gesendet-Ordner nachsehen.", unklar=True)
-            return web.json_response(await asyncio.to_thread(
-                post.antwort, d.get("id"), text, lambda an: merke(kennung, an)))
+            anhaenge = await asyncio.to_thread(anlagen, d.get("anhaenge") or [])
+            if not isinstance(text, str) or not text.strip() and not anhaenge:
+                raise Fehler(400, "Die Mail ist leer.")
+            return web.json_response(await asyncio.to_thread(versenden, text, lambda an: merke(kennung, an), anhaenge))
         except Fehler as e:
             r = web.json_response(e.inhalt, status=e.status)
             r[MERKEN] = bool(e.inhalt.get("unklar"))  # nicht blind noch einmal senden
             return r
+
+    async def antwort(request):
+        d = await rumpf(request)
+        return await absenden(request, d, lambda t, b, a: post.antwort(d.get("id"), t, b, a))
+
+    async def neue(request):
+        d = await rumpf(request)
+        an, betreff = str(d.get("an") or ""), str(d.get("betreff") or "")
+        return await absenden(request, d, lambda t, b, a: post.neue(an, betreff, t, b, a))
+
+    async def bekannte(_):
+        nur_eingerichtet()
+        konto = post.absenderkonto()
+        return web.json_response({"von": konto["adresse"], "signiert": post.signiert(konto),
+                                  "adressen": await asyncio.to_thread(post.bekannte)})
 
     async def anhang(request):
         nur_eingerichtet()
@@ -1001,4 +1160,6 @@ def einrichten(app, optionen, daten):
     app.router.add_post("/post/gelesen", gelesen)
     app.router.add_post("/post/verschieben", verschieben)
     app.router.add_post("/post/antwort", antwort)
+    app.router.add_post("/post/neu", neue)
+    app.router.add_get("/post/adressen", bekannte)
     app.router.add_post("/post/ablegen", ablage)

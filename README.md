@@ -2,7 +2,7 @@
 
 *Deutsch: [README.de.md](README.de.md)*
 
-Five entries in the **original** sidebar: calendar, mail, Claude, Anki, papers. No launcher, no second system, made for
+Six entries in the **original** sidebar: calendar, mail, Claude, Anki, papers, reference. No launcher, no second system, made for
 the Type Folio keyboard. You keep writing in reMarkable's own editor. Fonts and icons are taken from the device and are
 not part of this repository. **The interface is in German.**
 
@@ -22,13 +22,17 @@ not part of this repository. **The interface is in German.**
 | | |
 |---|---|
 | **Calendar** | your week from Home Assistant, add events |
-| **Mail** | several IMAP accounts in one list; read, reply (S/MIME signed if you like), move to trash, file attachments |
+| **Mail** | several IMAP accounts in one list; read, reply and write new mail (S/MIME signed if you like), attach notebooks as PDF or Word and PDFs including handwriting, move to trash, file attachments |
 | **Claude** | talk about the notebook you have open; it only suggests changes, nothing is applied without your yes |
 | **Anki** | collapsible deck tree, study cards, sync with AnkiWeb |
+| **Reference** | search free scholarly encyclopedias, with a citation for each article; Wikipedia only as a marked fallback; ask Claude about any article |
 | **Wi-Fi login** | shown only in front of a login page (libraries, Deutsche Bahn): text, fields and buttons without a browser; pages that consist of JavaScript only do not work |
 | **PDF beside your text** | open a PDF next to the notebook you are typing in (landscape, new) |
 | **Papers** | list of PDFs on your home server, downloaded when needed |
 | **Writing** (Mac) | two-way sync between Markdown in an Obsidian folder and notebooks on the device |
+
+folio hides the sidebar entries for filters, favourites, tags, import and trash. The trash is then only reachable through the reMarkable
+app. If you do not want that, remove the lines with `visible: false` from `geraet/qmd/folio.qmd`.
 
 Without a network the pages show the last known state; replies and cards wait in a queue.
 
@@ -65,7 +69,8 @@ start, folio reverts by itself and turns off its autostart.
 
 - Claude uses the API and costs money depending on use. Texts you send go to Anthropic. Folders named "Verwaltung",
   "Verwaltungsunterlagen" and "Unterlagen" are off limits for Claude.
-- Mail, calendar, Claude and Anki need your home network: the hub is not reachable from outside unless you set that up.
+- Away from home it works through [Tailscale](https://tailscale.com): put Home Assistant into your tailnet, then run
+  `/home/root/folio/tunnel anmelden HOSTNAME_OF_YOUR_SERVER` once on the device and open the link. Without that the pages work at home only.
 - New notebooks from the sync need a restart of the interface. It only happens after ten minutes without use.
 
 ## Donate

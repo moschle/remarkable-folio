@@ -30,6 +30,26 @@ def wlan(fall):
     return 200, {"stand": "anmelden", "name": "Lesesaal", "titel": "Anmeldung", "teile": WLAN}
 
 
+SATZ = "Die Gabe ist in diesem erfundenen Artikel ein Beispiel für einen Absatz, der über mehrere Zeilen läuft und zeigt, wie der Text auf der Seite steht. "
+LEXARTIKEL = {"id": "sep:gifts", "titel": "Gifts and Exchange", "autor": "Ada Beispiel, Max Muster", "stand": "First published Tue Dec 12, 2023",
+    "quelle": "Stanford Encyclopedia of Philosophy", "sprache": "en", "url": "https://lexikon.example/gifts/",
+    "zitat": "Ada Beispiel, Max Muster: “Gifts and Exchange”, in: The Stanford Encyclopedia of Philosophy, hrsg. von Edward N. Zalta und Uri Nodelman. First published Tue Dec 12, 2023. https://lexikon.example/gifts/, abgerufen am 23.12.2026.",
+    "kapitel": [{"titel": "", "absaetze": [{"art": "p", "text": SATZ * 3, "rtl": False}, {"art": "zitat", "text": SATZ, "rtl": False}, {"art": "p", "text": "هدیه", "rtl": True}]}]
+        + [{"titel": f"{n}. {t}", "absaetze": [{"art": "h", "text": f"{n}.1 Begriff", "rtl": False}] + [{"art": a, "text": SATZ * m, "rtl": False} for a, m in (("p", 5), ("li", 1), ("li", 2), ("klein", 1), ("p", 6))] * k}
+           for n, t, k in ((1, "Geschichte", 1), (2, "Einwände gegen die reine Gabe", 4), (3, "Bibliography", 1))]}
+
+
+def lexikon(q):
+    alle = [("dwds:Gabe", "Gabe", "DWDS", "Substantiv"), ("sep:gifts", "Gifts and Exchange", "Stanford Encyclopedia of Philosophy", ""),
+            ("oea:weg", "Gifts", "Open Encyclopedia of Anthropology", "")]
+    if not q: treffer = alle[1:2]
+    elif q == "gabe": treffer = alle
+    elif q == "viele": treffer = [(f"sep:x{i}", f"Eintrag {i}", "Stanford Encyclopedia of Philosophy", "") for i in range(23)]
+    elif q == "nur": treffer = [("wiki:Nur", "Nur", "Wikipedia", "Begriff")]
+    else: treffer = []
+    return {"treffer": [dict(zip(("id", "titel", "quelle", "zusatz"), t)) for t in treffer], "fehler": ["Docupedia-Zeitgeschichte"] if q == "nur" else []}
+
+
 def setze(**kw):
     LAGE.update(kw)
     ZUSTAND.update(termine=[], claude=None, denkt_bis=0, anki=0)
@@ -207,6 +227,14 @@ DOKUMENTE = [{"id": f"d{i}", "name": n, "ordner": o, "geaendert": g} for i, (n, 
     ("Brief an Oma", "Privat", "2026-12-10T20:00"), ("Rezension", "Uni", "2026-12-02T16:45"),
     ("Leseliste", "", "2026-11-30T08:00"), ("Protokoll Vorstand", "Verein", "2026-11-28T21:30"), ("Notizen Archivreise", "Dissertation", "2026-11-20T13:00")])]
 
+MIT_PDF = [d | {"art": "text"} for d in DOKUMENTE[:3]] + [
+    {"id": "p1", "name": "Druckfahnen Kapitel 3", "ordner": "Dissertation", "geaendert": "2026-12-20T09:00", "art": "pdf", "groesse": 3_400_000},
+    {"id": "p2", "name": "Scan der ganzen Handschrift", "ordner": "Fachtexte", "geaendert": "2026-12-19T09:00", "art": "pdf", "groesse": 17_000_000},
+] + [d | {"art": "text"} for d in DOKUMENTE[3:]]
+ADRESSEN = [{"name": n, "adresse": a} for n, a in [
+    ("Prof. Dr. Henriette Albrecht-Wiesengrund", "albrecht@uni.example"), ("Jonas Richter", "jonas@chor.example"), ("", "fernleihe@ub.example"),
+    ("نرگس", "narges@post.example"), ("Anna Müller", "anna.mueller@post.example"), ("Institut", "sekretariat@uni.example")]]
+
 KARTEN = [
     {"id": 1, "frage": [{"text": "کِتابخانه", "rtl": True, "gross": True}, {"text": "کِتابخانه اِمروز بَسته اَست.", "rtl": True, "gross": False}],
      "antwort": [{"text": "die Bibliothek", "rtl": False, "gross": True}, {"text": "Die Bibliothek ist heute geschlossen.", "rtl": False, "gross": False}],
@@ -256,11 +284,16 @@ def antwort_get(pfad, q):
         return 500, {"fehler": "Die Zentrale meldet einen Fehler"}
     if pfad == "kalender": return 200, kalender(q.get("von", ["2026-12-21"])[0], q.get("bis", ["2026-12-27"])[0])
     if pfad == "post": return 200, post_liste(int(q.get("seite", ["1"])[0]), q.get("ordner", ["eingang"])[0])
+    if pfad == "post/adressen": return 200, {"von": "robin@post.example", "signiert": True, "adressen": ADRESSEN}
     if pfad == "post/mail": return 200, post_mail(q.get("id", ["m1"])[0])
     if pfad == "claude": return 200, claude()
     if pfad == "anki": return 200, anki_stapel()
     if pfad == "anki/karten": return 200, anki_karten(q.get("stapel", ["1"])[0])
     if pfad == "bereiche": return 200, {"kalender": True, "post": True, "claude": True, "anki": True}
+    if pfad == "lexikon": return 200, lexikon(q.get("q", [""])[0])
+    if pfad == "lexikon/artikel":
+        if q.get("id") == ["oea:weg"]: return 502, {"fehler": "Die Quelle ist gerade nicht erreichbar."}
+        return 200, LEXARTIKEL
     if pfad == "fachtexte":
         if fall == "leer": return 200, {"texte": []}
         return 200, {"texte": [{"id": f"t{i}", "titel": t, "gruppe": g, "stand": s, "art": "pdf", "groesse": 1400000 * (i + 1)} for i, (t, g, s) in enumerate(TEXTE)]}
@@ -295,7 +328,9 @@ class Bote(BaseHTTPRequestHandler):
         if p == "/stand": return self.aus(200, {"netz": LAGE["netz"], "wartet": 0})
         if p == "/wlan/seite": return self.aus(*wlan(LAGE["fall"]))
         if p == "/fachtexte/geladen": return self.aus(200, ["Muster 1991 Beispieltitel Nummer 1"])
-        if p == "/dokumente": return self.aus(200, [] if LAGE["fall"] == "leer" else DOKUMENTE)
+        if LAGE.get("zaeh") and p.startswith("/z/"): __import__("time").sleep(LAGE["zaeh"])
+        if p == "/abgelehnt": return self.aus(200, LAGE.get("absagen") or [])
+        if p == "/dokumente": return self.aus(200, [] if LAGE["fall"] == "leer" else MIT_PDF if q.get("pdf") else DOKUMENTE)
         if p.startswith("/vorrat/"):
             if not LAGE["vorrat"] or LAGE["fall"] in ("einrichten", "fehler"): return self.aus(204)
             s, o = antwort_get(p[8:], q)
@@ -316,8 +351,11 @@ class Bote(BaseHTTPRequestHandler):
         if not self.headers.get("X-Kennung"): return self.aus(400, {"fehler": "Kennung fehlt"})
         if LAGE["fall"] == "einrichten": return self.aus(409, {"fehler": "In Home Assistant noch nicht eingerichtet", "einrichten": True})
         if not LAGE["netz"]:
-            if p in ("/z/kalender", "/z/post/antwort", "/z/post/gelesen", "/z/post/verschieben", "/z/anki/antwort"): return self.aus(202, {"wartet": True})
+            if p in ("/z/kalender", "/z/post/antwort", "/post/senden", "/z/post/gelesen", "/z/post/verschieben", "/z/anki/antwort"): return self.aus(202, {"wartet": True})
             return self.aus(503, {"fehler": "Zentrale nicht erreichbar"})
+        if p == "/abgelehnt/weg":
+            LAGE["absagen"] = [a for a in LAGE["absagen"] if a["kennung"] != d.get("kennung")]
+            return self.aus(200, {"ok": True})
         if p == "/wlan/tat":
             if d.get("werte", {}).get("3") == "falsch": return self.aus(502, {"fehler": "Die Anmeldeseite antwortet nicht."})
             return self.aus(*wlan("fertig" if d.get("id") == 0 else "normal"))
@@ -325,7 +363,8 @@ class Bote(BaseHTTPRequestHandler):
             if d.get("kalender") == "Verein": return self.aus(403, {"fehler": "In diesen Kalender darf nicht geschrieben werden"})
             ZUSTAND["termine"].append({"titel": d.get("titel", ""), "ort": "", "notiz": "", "kalender": d.get("kalender", ""), "von": d["von"], "bis": d["bis"], "ganz": bool(d.get("ganz"))})
             return self.aus(200, {"ok": True})
-        if p == "/z/post/antwort": return self.aus(200, {"ok": True, "an": "fernleihe@ub.example"})
+        if p == "/post/senden" and "kaputt" in d.get("an", ""): return self.aus(422, {"fehler": "Der Mailserver nimmt die Mail nicht an."})
+        if p in ("/z/post/antwort", "/post/senden"): return self.aus(200, {"ok": True, "an": "fernleihe@ub.example"})
         if p == "/claude/frage":
             if LAGE["claude"] in ("zu", "aus"): return self.aus(409, {"fehler": "Claude ist gerade zu"})
             claude(); ZUSTAND["claude"].append({"wer": "ich", "text": d.get("text", ""), "rtl": False}); ZUSTAND["denkt_bis"] = time.time() + 1.0

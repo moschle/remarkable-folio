@@ -20,6 +20,7 @@ from aiohttp import web
 import rm
 from app import Fehler
 from fachtexte import Fachtexte, MemPalace
+from lexikon import LEXIKON
 
 log = logging.getLogger("zentrale.claude")
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -117,6 +118,11 @@ def fuer_verlauf(content):
             continue
         aus.append(b)
     return aus
+
+
+def wortlaut(roh):
+    """Text einer Seite: .rm vom Gerät oder schon fertiger Text aus dem Lexikon."""
+    return roh if isinstance(roh, str) else rm.text(roh)
 
 
 class Abbruch(Exception):
@@ -223,7 +229,7 @@ class Claude:
         """Nutzertext samt Dokument (nur neue oder geänderte Seiten) und die dann bekannten Seiten."""
         teile, gesehen = [], {}
         if self.dokument:
-            seiten, alle = [], [rm.text(roh) for _, roh in self.seiten]
+            seiten, alle = [], [wortlaut(roh) for _, roh in self.seiten]
             lang = sum(map(len, alle)) > LANG and any(w["name"] == "seiten_lesen" for w in self.z["werkzeuge"])
             for nr, ((sid, _), inhalt) in enumerate(zip(self.seiten, alle), 1):
                 schluessel = f"{self.dokument['id']}/{sid}"
@@ -353,11 +359,13 @@ class Claude:
                    for n in range(int(a), min(int(b or a), len(self.seiten)) + 1) if 1 <= n <= len(self.seiten)}
         if not nummern:
             return f"Das Dokument hat die Seiten 1 bis {len(self.seiten)}.", True
-        return "\n".join(f'<seite nr="{n}">\n{rm.text(self.seiten[n - 1][1])}\n</seite>' for n in sorted(nummern)), False
+        return "\n".join(f'<seite nr="{n}">\n{wortlaut(self.seiten[n - 1][1])}\n</seite>' for n in sorted(nummern)), False
 
     def vorschlagen(self, alt, neu):
         if not self.dokument:
             return "Es ist kein Dokument geöffnet.", True
+        if self.dokument.get("fest"):
+            return "Das ist ein Lexikonartikel, er lässt sich nicht ändern.", True
         orte = [(sid, roh, rm.anzahl(rm.text(roh), alt)) for sid, roh in self.seiten]
         n = sum(x for *_, x in orte)
         if n == 0:
@@ -441,7 +449,9 @@ def einrichten(app, optionen, daten: Path):
         if not text:
             raise Fehler(400, "Die Frage ist leer.")
         dok = d.get("dokument")
-        if dok:
+        if dok and str(dok.get("id")).startswith("lexikon:"):
+            dok = await app[LEXIKON].als_dokument(dok["id"][8:])
+        elif dok:
             dok = {"id": str(dok.get("id")), "name": str(dok.get("name") or "Ohne Titel").replace('"', "'"),
                    "seiten": [seite_lesen(s) for s in dok.get("seiten") or []]}
         c.frage(text, dok or None)

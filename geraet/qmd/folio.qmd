@@ -1,6 +1,7 @@
 VERSION 3.29.0.153
 
-; Eigene Einträge in der originalen Seitenleiste, unter "Meine Dateien" und seinen Filtern.
+; Seitenleiste: Dateien, darunter die eigenen Einträge, unten Hilfe und Einstellungen.
+; Filter, Favoriten, Schlagwörter, Import und Papierkorb sind nur ausgeblendet.
 AFFECT /qml/device/view/navigator/Sidebar.qml
     TRAVERSE FocusScope#root
         REPLACE activeView WITH {
@@ -11,41 +12,48 @@ AFFECT /qml/device/view/navigator/Sidebar.qml
             property string folioSeite: ""
             property bool folioWlan: false
             signal folioGewaehlt(string seite)
-            // Quer reicht die Höhe sonst nicht bis zu den Einstellungen
             readonly property bool folioMitWlan: folioWlan || folioSeite === "wlan"
-            readonly property int folioHoehe: height > 1500 ? Common.Values.navigatorSidebarItemHeight : folioMitWlan ? 90 : 104
         }
         TRAVERSE ColumnLayout#filterColumn
+            TRAVERSE ArkControls.SidebarItem#filterMyFiles
+                REPLACE text WITH {
+                    text: "Dateien"
+                }
+            END TRAVERSE
+            TRAVERSE ArkControls.SidebarItem#filterBy
+                LOCATE AFTER ALL
+                INSERT {
+                    visible: false
+                }
+            END TRAVERSE
             TRAVERSE ArkControls.SidebarItem#filterPinned
-                REPLACE Layout.preferredHeight WITH {
-                    Layout.preferredHeight: root.folioHoehe
+                LOCATE AFTER ALL
+                INSERT {
+                    visible: false
                 }
             END TRAVERSE
             TRAVERSE ArkControls.SidebarItem#filterTags
-                REPLACE Layout.preferredHeight WITH {
-                    Layout.preferredHeight: root.folioHoehe
+                LOCATE AFTER ALL
+                INSERT {
+                    visible: false
+                }
+            END TRAVERSE
+            TRAVERSE ArkControls.SidebarItem#integrations
+                LOCATE AFTER ALL
+                INSERT {
+                    visible: false
                 }
             END TRAVERSE
             TRAVERSE ArkControls.SidebarItem#filterTrashed
-                REPLACE Layout.preferredHeight WITH {
-                    Layout.preferredHeight: root.folioHoehe
+                LOCATE AFTER ALL
+                INSERT {
+                    visible: false
                 }
             END TRAVERSE
-            TRAVERSE Common.Background#spacer
-                REPLACE Layout.fillHeight WITH {
-                    Layout.fillHeight: false
-                }
-            END TRAVERSE
-            ; Gruppen: Dateien samt Papierkorb, Programme, Hilfe und Einstellungen
-            LOCATE AFTER ArkControls.SidebarItem#filterTrashed
+            LOCATE AFTER ArkControls.SidebarItem#filterMyFiles
             INSERT {
-                Rectangle {
-                    Layout.preferredWidth: filterColumn.width
-                    Layout.preferredHeight: 2
-                    color: Common.Values.colorBlack
-                }
                 Repeater {
-                    model: [["kalender", "Kalender", "qrc:/ark/icons/calendar"], ["post", "Mail", "/home/root/folio/seiten/mail.svg"], ["claude", "Claude", "/home/root/folio/seiten/claude.svg"], ["anki", "Anki", "qrc:/ark/icons/cards_three_image"], ["fachtexte", "Fachtexte", "qrc:/ark/icons/open_book"]].concat(root.folioMitWlan ? [["wlan", "WLAN-Anmeldung", "qrc:/ark/icons/globe"]] : [])
+                    model: [["kalender", "Kalender", "qrc:/ark/icons/calendar"], ["post", "Mail", "/home/root/folio/seiten/mail.svg"], ["claude", "Claude", "/home/root/folio/seiten/claude.svg"], ["anki", "Anki", "qrc:/ark/icons/cards_three_image"], ["fachtexte", "Fachtexte", "qrc:/ark/icons/open_book"], ["lexikon", "Lexikon", "qrc:/ark/icons/lens"]].concat(root.folioMitWlan ? [["wlan", "WLAN-Anmeldung", "qrc:/ark/icons/globe"]] : [])
                     delegate: ArkControls.SidebarItem {
                         required property var modelData
                         objectName: "folio-" + modelData[0]
@@ -56,12 +64,8 @@ AFFECT /qml/device/view/navigator/Sidebar.qml
                             root.toggle();
                             root.folioGewaehlt(modelData[0]);
                         }
-                        Layout.preferredHeight: root.folioHoehe
                         Layout.preferredWidth: filterColumn.width
                     }
-                }
-                Item {
-                    Layout.fillHeight: true
                 }
             }
         END TRAVERSE
@@ -114,7 +118,8 @@ AFFECT /qml/device/view/navigator/Navigator.qml
                 enabled: root.folioSeite === ""
             }
         END TRAVERSE
-        LOCATE BEFORE Sidebar#_sidebar
+        ; vor den Meldungen des Originals, damit sie sichtbar bleiben
+        LOCATE BEFORE SyncProgressBar#syncProgress
         INSERT {
             Connections {
                 target: ViewManager
@@ -140,6 +145,7 @@ AFFECT /qml/device/view/navigator/Navigator.qml
                 Connections {
                     target: folioLader.item
                     function onSchliessen() { root.folioSeite = ""; }
+                    function onGehe(ziel) { root.folioSeite = ziel; }
                 }
                 Timer {
                     interval: 8000
@@ -162,6 +168,18 @@ AFFECT /qml/device/view/navigator/Navigator.qml
                 LOCATE BEFORE { if }
                 INSERT { root.folioSeite = ""; }
             END REBUILD
+        END TRAVERSE
+    END TRAVERSE
+END AFFECT
+
+; Kein Schriftzug in der Kopfzeile. Nur unsichtbar: Tippen führt wie im Original zu den Dateien.
+AFFECT /qml/device/view/navigator/ContentHeader.qml
+    TRAVERSE FocusScope#header
+        TRAVERSE Image[.source="qrc:/qml/images/logo_remarkable_full.png"]
+            LOCATE AFTER ALL
+            INSERT {
+                opacity: 0
+            }
         END TRAVERSE
     END TRAVERSE
 END AFFECT

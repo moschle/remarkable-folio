@@ -1,9 +1,11 @@
 import asyncio
+import contextlib
 import email
 import subprocess
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from email.policy import default
+from unittest.mock import Mock
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -60,6 +62,24 @@ def test_unterschrift(tmp_path, text):
     assert subprocess.run(pruefen, capture_output=True).returncode != 0
 
 
+def test_unterschrift_mit_anhaengen(tmp_path):
+    roh, z = p12()
+    s = signatur.Signatur({"smime_passwort": "geheim"}, tmp_path)
+    s.lege(roh)
+    m = neu("Anbei zwei Texte.\nGrüße")
+    m.add_attachment(b"%PDF-1.4 x" * 300, maintype="application", subtype="pdf", filename="Übersicht برنامه.pdf")
+    m.add_attachment(b"PK" * 300, maintype="application", subtype="msword", filename="b.docx")
+    fertig = s.unterschreibe(m, ICH)
+    innen = email.message_from_bytes(fertig, policy=default).get_payload(0)
+    assert [a.get_filename() for a in innen.iter_attachments()] == ["Übersicht برنامه.pdf", "b.docx"]
+    assert innen.get_body().get_content().replace("\r\n", "\n") == "Anbei zwei Texte.\nGrüße\n"
+    (tmp_path / "m.eml").write_bytes(fertig)
+    (tmp_path / "z.pem").write_bytes(z.public_bytes(Encoding.PEM))
+    r = subprocess.run(["openssl", "cms", "-verify", "-in", tmp_path / "m.eml", "-CAfile", tmp_path / "z.pem", "-purpose", "any",
+                        "-out", "/dev/null"], capture_output=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_unbrauchbar(tmp_path):
     s = signatur.Signatur({"smime_passwort": "falsch"}, tmp_path)
     s.lege(p12()[0])
@@ -89,7 +109,9 @@ def test_versand(tmp_path, monkeypatch):
     an["From"], an["Subject"], an["Message-ID"] = "a@example.net", "Frage", "<f@example.net>"
     monkeypatch.setattr(p, "holen", lambda mid: (k, an, None, None))
     kopien = []
-    monkeypatch.setattr(p, "nachbereiten", lambda k, mid, neu: kopien.append(neu))
+    monkeypatch.setattr(post, "imap", lambda *a, **k: contextlib.nullcontext(Mock()))
+    monkeypatch.setattr(p, "finden", lambda mid: (k, "eingang", 1, 1))
+    monkeypatch.setattr(p, "kopie", lambda k, m, neu: kopien.append(neu))
     p.signatur = signatur.Signatur({"smime_passwort": "geheim"}, tmp_path)
     p.antwort("x", "Ja")
     assert raus == ["ohne"] and not p.signiert(k)

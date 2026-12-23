@@ -19,7 +19,7 @@ func TestFrei(t *testing.T) {
 		"k2": {Name: "Kreis", Typ: "CollectionType", Eltern: "k1"},
 	}
 	for id, soll := range map[string]bool{"a": false, "b": true, "c": false, "d": false, "e": false, "g": false, "k1": false} {
-		if frei(m, id) != soll {
+		if frei(m, id, false) != soll {
 			t.Errorf("%s: frei=%v", id, !soll)
 		}
 	}

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -32,6 +33,7 @@ type bote struct {
 	schlange *schlange
 	dok      *dokumente
 	eingang  string
+	post     string // fertige Mails, solange sie unterwegs sind oder warten
 	portal   *portal
 }
 
@@ -64,9 +66,12 @@ func main() {
 		pool.AppendCertsFromPEM(pem)
 		t.TLSClientConfig = &tls.Config{RootCAs: pool, ServerName: "zentrale.folio"}
 	}
-	t.DialContext = kurzeWahl
+	(&heimweg{tls: t.TLSClientConfig, direkt: kurzeWahl, tunnel: "127.0.0.1:8878", eingerichtet: filepath.Join(basis, "daten", "tunnel", "ziel"),
+		vorsprung: 1500 * time.Millisecond, imNetz: imNetz}).an(t)
 	b.netz = &http.Client{Transport: t}
-	b.schlange = neueSchlange(filepath.Join(basis, "daten", "schlange.json"), b.weiter)
+	b.schlange = neueSchlange(filepath.Join(basis, "daten", "schlange.json"), b.reiche)
+	b.post = filepath.Join(basis, "daten", "post")
+	b.raeumePost()
 	os.RemoveAll(b.eingang)
 	os.MkdirAll(b.eingang, 0o700)
 	go b.schlange.lauf()
@@ -91,8 +96,24 @@ func (b *bote) wege() http.Handler {
 		s, _, err := b.weiter(r.Context(), "GET", "gesund", nil, "", 3*time.Second)
 		antwort(w, 200, map[string]any{"netz": err == nil && s == 200, "wartet": b.schlange.laenge()})
 	})
+	m.HandleFunc("GET /abgelehnt", func(w http.ResponseWriter, r *http.Request) { antwort(w, 200, b.schlange.absagen()) })
+	m.HandleFunc("POST /abgelehnt/weg", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Kennung string `json:"kennung"`
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			fehler(w, 400, "Der Auftrag ist unlesbar.")
+			return
+		}
+		b.schlange.erledigt(q.Kennung)
+		antwort(w, 200, map[string]bool{"ok": true})
+	})
 	m.HandleFunc("GET /dokumente", func(w http.ResponseWriter, r *http.Request) {
-		l, err := b.dok.liste(30)
+		n, pdf := 30, r.URL.Query().Get("pdf") == "1"
+		if pdf {
+			n = 500
+		}
+		l, err := b.dok.liste(n, pdf)
 		if err != nil {
 			fehler(w, 500, "Die Texte sind gerade nicht lesbar.")
 			return
@@ -105,6 +126,7 @@ func (b *bote) wege() http.Handler {
 	m.HandleFunc("POST /claude/frage", b.frage)
 	m.HandleFunc("POST /claude/uebernehmen", b.uebernehmen)
 	m.HandleFunc("POST /ablegen", b.ablegen)
+	m.HandleFunc("POST /post/senden", b.mailSenden)
 	m.HandleFunc("POST /fachtexte/laden", b.fachtextLaden)
 	m.HandleFunc("GET /fachtexte/geladen", func(w http.ResponseWriter, r *http.Request) {
 		m, err := b.dok.alle()
@@ -159,11 +181,35 @@ func mitFrage(r *http.Request) string {
 
 // weiter schickt eine Anfrage an die Zentrale. err != nil heißt: nicht erreichbar.
 func (b *bote) weiter(ctx context.Context, art, pfad string, daten []byte, kennung string, frist time.Duration) (int, []byte, error) {
+	return b.rufe(ctx, art, pfad, bytes.NewReader(daten), nil, kennung, frist)
+}
+
+// reiche schickt einen Auftrag, große Mails direkt von der Platte.
+func (b *bote) reiche(ctx context.Context, w wartend) (int, []byte, error) {
+	if w.Datei == "" {
+		return b.weiter(ctx, "POST", w.Pfad, w.Daten, w.Kennung, fristFuer(w.groesse()))
+	}
+	f, err := os.Open(w.Datei)
+	if err != nil {
+		return 500, []byte(`{"fehler":"Der Anhang ist nicht mehr da."}`), nil
+	}
+	defer f.Close()
+	return b.rufe(ctx, "POST", w.Pfad, f, func() (io.ReadCloser, error) { return os.Open(w.Datei) }, w.Kennung, fristFuer(w.groesse()))
+}
+
+func (b *bote) rufe(ctx context.Context, art, pfad string, koerper io.Reader, neu func() (io.ReadCloser, error), kennung string, frist time.Duration) (int, []byte, error) {
 	ctx, ab := context.WithTimeout(ctx, frist)
 	defer ab()
-	q, err := http.NewRequestWithContext(ctx, art, b.e.Zentrale+"/"+pfad, bytes.NewReader(daten))
+	q, err := http.NewRequestWithContext(ctx, art, b.e.Zentrale+"/"+pfad, koerper)
 	if err != nil {
 		return 0, nil, err
+	}
+	if f, ok := koerper.(*os.File); ok {
+		i, err := f.Stat()
+		if err != nil {
+			return 0, nil, err
+		}
+		q.ContentLength, q.GetBody = i.Size(), neu
 	}
 	q.Header.Set("Authorization", "Bearer "+b.e.Schluessel)
 	if art == "POST" {
@@ -203,7 +249,7 @@ func (b *bote) ausVorrat(w http.ResponseWriter, r *http.Request) {
 	roh(w, 200, d)
 }
 
-var aufschiebbar = map[string]bool{"kalender": true, "post/antwort": true, "post/gelesen": true, "post/verschieben": true, "anki/antwort": true}
+var aufschiebbar = map[string]bool{"kalender": true, "post/antwort": true, "post/neu": true, "post/gelesen": true, "post/verschieben": true, "anki/antwort": true}
 
 func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 	p := r.PathValue("pfad")
@@ -212,21 +258,25 @@ func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 		fehler(w, 400, "Der Auftrag ist unlesbar.")
 		return
 	}
-	k := kennung(r)
 	if p == "anki/antwort" {
 		b.vorrat.ohneKarte(d)
 	}
+	b.gibAb(w, r, wartend{Pfad: p, Kennung: kennung(r), Daten: d})
+}
+
+// gibAb reicht einen Auftrag weiter; ohne Netz wartet er, wenn er warten darf.
+func (b *bote) gibAb(w http.ResponseWriter, r *http.Request, o wartend) {
 	// Reihenfolge wahren: wartet schon etwas, stellt sich Neues hinten an.
-	if aufschiebbar[p] && b.schlange.laenge() > 0 {
-		b.schlange.dazu(p, k, d)
+	if aufschiebbar[o.Pfad] && b.schlange.laenge() > 0 {
+		b.schlange.dazu(o)
 		b.schlange.wecke()
 		antwort(w, 202, map[string]bool{"wartet": true})
 		return
 	}
-	s, a, err := b.weiter(context.WithoutCancel(r.Context()), "POST", p, d, k, 60*time.Second)
-	if err != nil || (aufschiebbar[p] && voruebergehend(s, a)) {
-		if aufschiebbar[p] {
-			b.schlange.dazu(p, k, d)
+	s, a, err := b.reiche(context.WithoutCancel(r.Context()), o)
+	if err != nil || (aufschiebbar[o.Pfad] && voruebergehend(s, a)) {
+		if aufschiebbar[o.Pfad] {
+			b.schlange.dazu(o)
 			b.schlange.wecke() // sonst schläft die Schlange bis zu einer Stunde weiter
 			antwort(w, 202, map[string]bool{"wartet": true})
 			return
@@ -234,7 +284,116 @@ func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 		ohneNetz(w)
 		return
 	}
+	if o.Datei != "" {
+		os.Remove(o.Datei)
+	}
 	roh(w, s, a)
+}
+
+// Große Anhänge brauchen unterwegs länger: eine Minute und je 100 kB eine Sekunde.
+func fristFuer(n int) time.Duration {
+	return time.Minute + time.Duration(n/100_000)*time.Second
+}
+
+// raeumePost wirft Reste weg, auf die kein wartender Auftrag mehr zeigt (etwa nach einem Stromausfall).
+func (b *bote) raeumePost() {
+	da := map[string]bool{}
+	for _, w := range b.schlange.liste {
+		da[w.Datei] = true
+	}
+	l, _ := filepath.Glob(filepath.Join(b.post, "mail-*.json"))
+	for _, f := range l {
+		if !da[f] {
+			os.Remove(f)
+		}
+	}
+}
+
+const maxAnhang = 18 << 20 // wie in der Zentrale
+
+// mailSenden hängt Texte und PDFs vom Gerät an eine neue Mail (an, betreff) oder an eine Antwort (id).
+func (b *bote) mailSenden(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		ID       string `json:"id"`
+		An       string `json:"an"`
+		Betreff  string `json:"betreff"`
+		Text     string `json:"text"`
+		Anhaenge []struct {
+			ID  string `json:"id"`
+			Art string `json:"art"`
+		} `json:"anhaenge"`
+		Entwurf json.RawMessage `json:"entwurf"`
+	}
+	if json.NewDecoder(r.Body).Decode(&q) != nil {
+		fehler(w, 400, "Der Auftrag ist unlesbar.")
+		return
+	}
+	// Der Auftrag entsteht auf der Platte: der Bote darf nur wenig Speicher belegen
+	os.MkdirAll(b.post, 0o700)
+	f, err := os.CreateTemp(b.post, "mail-*.json")
+	if err != nil {
+		fehler(w, 500, "Auf dem Gerät ist kein Platz.")
+		return
+	}
+	behalten := false
+	defer func() {
+		f.Close()
+		if !behalten {
+			os.Remove(f.Name())
+		}
+	}()
+	aus := bufio.NewWriter(f)
+	p, o := "post/neu", map[string]any{"an": q.An, "betreff": q.Betreff, "text": q.Text}
+	if q.ID != "" {
+		p, o = "post/antwort", map[string]any{"id": q.ID, "text": q.Text}
+	}
+	d, _ := json.Marshal(o)
+	aus.Write(d[:len(d)-1])
+	aus.WriteString(`,"anhaenge":[`)
+	summe := 0
+	for i, a := range q.Anhaenge {
+		m, err := b.dok.erlaubt(a.ID, true)
+		if err != nil {
+			fehler(w, 409, "Ein Anhang ist nicht mehr da.")
+			return
+		}
+		if i > 0 {
+			aus.WriteByte(',')
+		}
+		d, _ := json.Marshal(map[string]string{"name": m.Name, "art": a.Art})
+		aus.Write(d[:len(d)-1])
+		if s, err := os.Stat(b.dok.pdf(a.ID)); err == nil {
+			if summe += int(s.Size()); summe > maxAnhang {
+				fehler(w, 422, "Die Anhänge sind zusammen größer als 18 MB.")
+				return
+			}
+			bl, err := b.dok.blaetter(a.ID)
+			if err == nil {
+				err = b.dok.schreibePDF(aus, a.ID, bl)
+			}
+			if err != nil {
+				fehler(w, 409, "„"+m.Name+"“ ist nicht lesbar.")
+				return
+			}
+		} else {
+			d, err := b.dok.seiten(a.ID, true)
+			if err != nil || len(d.Seiten) == 0 {
+				fehler(w, 409, "„"+m.Name+"“ ist leer.")
+				return
+			}
+			j, _ := json.Marshal(d.Seiten)
+			aus.WriteString(`,"seiten":`)
+			aus.Write(j)
+		}
+		aus.WriteByte('}')
+	}
+	aus.WriteString("]}")
+	if err := aus.Flush(); err != nil {
+		fehler(w, 500, "Auf dem Gerät ist kein Platz.")
+		return
+	}
+	behalten = true
+	b.gibAb(w, r, wartend{Pfad: p, Kennung: kennung(r), Datei: f.Name(), Entwurf: q.Entwurf})
 }
 
 // Eine unklare Mail (vielleicht gesendet) darf nie von selbst wiederholt werden.
@@ -256,8 +415,10 @@ func (b *bote) frage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o := map[string]any{"text": q.Text, "dokument": nil}
-	if q.Dokument != nil && *q.Dokument != "" {
-		d, err := b.dok.seiten(*q.Dokument)
+	if q.Dokument != nil && strings.HasPrefix(*q.Dokument, "lexikon:") {
+		o["dokument"] = map[string]string{"id": *q.Dokument} // den Artikel hat die Zentrale selbst
+	} else if q.Dokument != nil && *q.Dokument != "" {
+		d, err := b.dok.seiten(*q.Dokument, false)
 		if err != nil {
 			fehler(w, 409, "Dieser Text ist nicht lesbar.")
 			return
