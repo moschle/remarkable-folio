@@ -108,12 +108,12 @@ FocusScope {
         lx.forceActiveFocus()
     }
     function vor() {
-        if (blatt.vor()) return
+        if (blatt.vor()) { blatt.amEnde = false; return }
         if (teil < teile.length - 1) { blatt.amEnde = false; blatt.seite = 0; teil++ }
     }
     function zurueck() {
         if (blatt.zurueck()) return
-        if (teil > 0) { blatt.amEnde = true; teil--; blatt.ordne(); blatt.amEnde = false }
+        if (teil > 0) { blatt.amEnde = true; teil-- }      // das Blatt ordnet sich neu und bleibt am Ende des Kapitels
     }
     function springe(k) {
         for (let i = 0; i < teile.length; i++) if (teile[i].kapitel === k) { blatt.amEnde = false; blatt.seite = 0; teil = i; break }

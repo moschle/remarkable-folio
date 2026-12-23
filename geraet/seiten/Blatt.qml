@@ -16,8 +16,10 @@ Item {
     onHeightChanged: ordne()
     onWidthChanged: ordne()
 
-    function vor() { if (seite < seiten - 1) { seite++; return true } return false }
-    function zurueck() { if (seite > 0) { seite--; return true } return false }
+    property bool haftet: false       // Gespräch: wer wieder auf der letzten Seite steht, bleibt bei neuem Inhalt am Ende
+    function vor() { if (seite < seiten - 1) { seite++; if (haftet && seite === seiten - 1) amEnde = true; return true } return false }
+    // Wer zurückblättert, bleibt dort, auch wenn sich danach die Höhe ändert (Tastatur, zweite Zeile im Feld)
+    function zurueck() { if (seite > 0) { amEnde = false; seite--; return true } return false }
 
     function ordne() {
         const h = height

@@ -104,7 +104,8 @@ FocusScope {
             if (offen) return
             let k = o.karten || []
             const nun = Date.now()
-            k = k.filter(function(c) { return !erledigt[c.id] || (live && nun - erledigt[c.id] > 15000) })
+            // Bestätigte Antworten stehen nicht mehr in erledigt; was noch wartet, bleibt zehn Minuten draußen
+            k = k.filter(function(c) { return !erledigt[c.id] || (live && nun - erledigt[c.id] > 600000) })
             karten = k
             rest = o.rest === undefined || !live ? k.length : Math.max(o.rest, k.length)
             nr = 0
@@ -123,21 +124,28 @@ FocusScope {
     }
     function bewerte(note) {
         if (!karte || !offen) return
-        netz.sende("/z/anki/antwort", { karte: karte.id, note: note, zeit: jetzt() })
-        naechste()
+        gib("/z/anki/antwort", { karte: karte.id, note: note, zeit: jetzt() })
     }
     function legeWeg(art) {                // "zurueckstellen" bis morgen, "aussetzen" bis auf Weiteres
-        if (!karte) return
-        netz.sende("/z/anki/weglegen", { karte: karte.id, art: art })
-        naechste()
+        if (!karte || Date.now() - gewechselt < 600) return      // ein Doppeltipp träfe sonst die nächste Karte
+        gib("/z/anki/weglegen", { karte: karte.id, art: art })
     }
-    function naechste() {
-        erledigt[karte.id] = Date.now()
+    property double gewechselt: 0
+    // Nach der letzten Karte erst nachladen, wenn die Antwort angekommen ist: sonst käme die Karte gleich noch einmal
+    // oder eine Lernkarte, die wieder dran ist, fiele als "eben beantwortet" heraus.
+    function gib(pfad, daten) {
+        const id = karte.id, stapel = deck.id, ende = nr + 1 >= karten.length
+        netz.sende(pfad, daten, function(s) {
+            if (s === 200) delete erledigt[id]
+            if (ende && deck && deck.id === stapel && ansicht === "karte" && !karten.length) hole(true)
+        })
+        erledigt[id] = Date.now()
         zurueckMoeglich = true
         offen = false
+        gewechselt = Date.now()
         rest = Math.max(0, rest - 1)
         nr++
-        if (nr >= karten.length) { karten = []; nr = 0; hole(true) }
+        if (nr >= karten.length) { karten = []; nr = 0; kartenLage = "laden" }
     }
     // Karten, die höher sind als der Platz, rücken in Schritten
     property int schub: 0
@@ -151,14 +159,29 @@ FocusScope {
     function nimmZurueck() {
         if (!zurueckMoeglich) return
         zurueckMoeglich = false
-        netz.sende("/z/anki/zurueck", {})
-        if (nr > 0 && nr <= karten.length) { nr--; rest++; offen = false; delete erledigt[karten[nr].id] }
-        else { erledigt = ({}); karten = []; nr = 0; hole(true) }
+        const stapel = deck.id
+        // Erst zurückblättern, wenn die Zentrale (oder die Warteschlange des Boten) die Antwort wirklich zurückgenommen hat
+        netz.sende("/z/anki/zurueck", {}, function(s, o) {
+            if (!deck || deck.id !== stapel || ansicht !== "karte") return
+            if (s !== 200) {
+                zurueckMoeglich = s !== 409
+                kartenLage = s === 0 || s === 503 ? "netz" : "fehler"
+                kartenSatz = o && o.fehler ? o.fehler : ""
+                return
+            }
+            kartenLage = ""
+            if (nr > 0 && nr <= karten.length) { nr--; rest++; offen = false; delete erledigt[karten[nr].id] }
+            else { erledigt = ({}); karten = []; nr = 0; hole(true) }
+        })
     }
+    property bool gleicht: false
     function gleiche() {
+        if (gleicht) return
+        gleicht = true
         lage = "laden"
         kartenLage = "laden"
         netz.sende("/z/anki/abgleich", {}, function(s, o) {
+            gleicht = false
             const l = s === 200 || s === 202 ? "" : s === 0 || s === 503 ? "netz" : "fehler"
             satz = o && o.fehler ? o.fehler : ""
             kartenSatz = satz
@@ -191,6 +214,7 @@ FocusScope {
             else ev.accepted = false
             return
         }
+        if (ev.isAutoRepeat && k !== Qt.Key_Down && k !== Qt.Key_Up) return      // eine gehaltene Taste bewertet nicht in Serie
         if (k === Qt.Key_Space || k === Qt.Key_Return || k === Qt.Key_Enter) { if (karte) { if (offen && k !== Qt.Key_Space) bewerte(3); else offen = true } }
         else if (k >= Qt.Key_1 && k <= Qt.Key_4) { if (offen) bewerte(k - Qt.Key_0) }
         else if (k === Qt.Key_Down || k === Qt.Key_PageDown) schiebe(1)
@@ -306,7 +330,7 @@ FocusScope {
                 stil: anki.stil
                 titel: anki.deck ? anki.deck.kurz || anki.deck.name : ""
                 neben: anki.kartenLage === "fehler" && anki.kartenSatz ? anki.kartenSatz : anki.rest > 0 ? "" + anki.rest : ""
-                lage: anki.kartenLage === "netz" ? "netz" : anki.kartenLage === "fehler" ? "fehler" : anki.kartenLage === "laden" && !kv.k ? "wartet" : ""
+                lage: anki.gleicht ? "wartet" : anki.kartenLage === "netz" ? "netz" : anki.kartenLage === "fehler" ? "fehler" : anki.kartenLage === "laden" && !kv.k ? "wartet" : ""
                 taten: [{ s: "arrow_left", n: "zu" }, { s: "undo", n: "zurueck", aus: !anki.zurueckMoeglich },
                         { s: "clock", n: "zurueckstellen", aus: !kv.k }, { s: "eye_closed", n: "aussetzen", aus: !kv.k }, { s: "rotate", n: "abgleich" }]
                 onTat: function(n) {

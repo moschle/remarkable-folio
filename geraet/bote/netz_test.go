@@ -53,4 +53,30 @@ func TestSchlange(t *testing.T) {
 	if s.laenge() != 0 || len(neueSchlange(datei, senden).liste) != 0 {
 		t.Fatal("erledigt und gespeichert")
 	}
+	// Ein gestörtes Mailkonto (502) hält Anki und Kalender nicht auf; die Mails bleiben in ihrer Reihenfolge liegen
+	gesendet = nil
+	senden502 := func(_ context.Context, w wartend) (int, []byte, error) {
+		gesendet = append(gesendet, w.Kennung)
+		if w.Pfad == "post/gelesen" || w.Pfad == "post/neu" {
+			return 502, []byte(`{"fehler":"Das Konto ist nicht erreichbar."}`), nil
+		}
+		return 200, []byte(`{}`), nil
+	}
+	s = neueSchlange(datei, senden502)
+	for _, w := range []wartend{{Pfad: "post/gelesen", Kennung: "m1"}, {Pfad: "anki/antwort", Kennung: "a1"}, {Pfad: "post/neu", Kennung: "m2"}, {Pfad: "kalender", Kennung: "t1"}, {Pfad: "anki/antwort", Kennung: "a2"}} {
+		s.dazu(w)
+	}
+	s.leere()
+	if len(gesendet) != 4 || gesendet[0] != "m1" || gesendet[1] != "a1" || gesendet[2] != "t1" || gesendet[3] != "a2" || s.laenge() != 2 || s.liste[0].Kennung != "m1" || s.liste[1].Kennung != "m2" {
+		t.Fatal("gestörter Bereich bleibt liegen, der Rest geht hinaus", gesendet, s.liste)
+	}
+	// Zurücknehmen streicht die jüngste wartende Anki-Antwort, nichts anderes
+	s.dazu(wartend{Pfad: "anki/antwort", Kennung: "a3"})
+	s.dazu(wartend{Pfad: "post/gelesen", Kennung: "m3"})
+	if weg, hat := s.nimmLetzte("anki/antwort", "anki/weglegen"); !weg || !hat || s.laenge() != 3 || s.liste[2].Kennung != "m3" {
+		t.Fatal("nimmLetzte", s.liste)
+	}
+	if weg, hat := s.nimmLetzte("anki/antwort"); weg || hat {
+		t.Fatal("nimmLetzte ohne wartende Antwort")
+	}
 }

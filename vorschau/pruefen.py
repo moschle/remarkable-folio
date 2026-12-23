@@ -231,7 +231,9 @@ def laufe(Fenster, attrappe, warte, meldungen, teil=""):
         f.tasten("Space,1,Space,4"); gleich("1 und 4", [x[2].get("note") for x in auftraege("/z/anki/antwort")], [3, 1, 4])
         attrappe.LAGE["netz"] = True
         f.tasten("Z"); gleich("Z nimmt zurück", (an.property("nr"), len(auftraege("/z/anki/zurueck"))), (2, 1))
-        f.tasten("text:-"); f.tasten("text:@"); warte(200)
+        f.tasten("text:-"); f.tasten("text:@"); warte(700)       # ein Doppeltipp trifft nur eine Karte
+        gleich("Doppeltipp legt eine Karte weg", an.property("nr"), 3)
+        f.tasten("text:@"); warte(200)
         gleich("zurückgestellt und ausgesetzt", (an.property("nr"), [(x[2]["karte"], x[2]["art"]) for x in auftraege("/z/anki/weglegen")]),
                (4, [(3, "zurueckstellen"), (4, "aussetzen")]))
         f.tasten("Z"); gleich("Z holt sie wieder", an.property("nr"), 3)

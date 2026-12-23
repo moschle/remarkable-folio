@@ -6,7 +6,9 @@ Item {
     id: na
     property Stil stil: Stil { persisch: vazir.status === FontLoader.Ready ? vazir.font.family : sans }
     property Netz netz: Netz { aktiv: na.offen }
-    property string dokument: ""          // Kennung für den Boten: aus gesperrten Ordnern geht nichts an Claude
+    // Kennung für den Boten: aus gesperrten Ordnern geht nichts an Claude. Solange der Wirt nichts gesetzt hat, gilt gesperrt;
+    // die eigenen Seiten setzen "" (Folio.qml).
+    property string dokument: "gesperrt"
     property string werk: ""              // Titel, steht auf der Karte hinter dem Satz
     property bool mitClaude: true         // Mail bleibt ohne Claude
     property bool offen: false
