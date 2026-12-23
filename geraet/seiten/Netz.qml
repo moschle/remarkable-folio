@@ -79,6 +79,20 @@ Item {
         uhr.running = true
         x.send(text)
     }
+    // Entwürfe liegen beim Boten und überstehen so einen Neustart. Gespeichert wird höchstens alle zwei Sekunden.
+    property var ungesichert: ({})
+    function entwurf(bereich, fertig) { hole("/entwuerfe", function(s, o) { if (s === 200 && o && o[bereich] !== undefined) fertig(o[bereich]) }, 5000) }
+    function merkeEntwurf(bereich, inhalt) { ungesichert[bereich] = inhalt; if (!merkuhr.running) merkuhr.start() }
+    Timer {
+        id: merkuhr
+        interval: 2000
+        onTriggered: {
+            const w = netz.ungesichert
+            netz.ungesichert = ({})
+            for (const b in w) netz.sende("/entwuerfe", { bereich: b, inhalt: w[b] }, null, 10000)
+        }
+    }
+
     function hole(pfad, fertig, dauer) { auf("GET", pfad, null, fertig, dauer || netz.frist) }
     function sende(pfad, daten, fertig, dauer) { auf("POST", pfad, daten, fertig || function() {}, dauer || 70000) }   // der Bote antwortet spätestens nach 60 s
 

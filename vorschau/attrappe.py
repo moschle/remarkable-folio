@@ -382,6 +382,7 @@ class Bote(BaseHTTPRequestHandler):
         if p == "/fachtexte/geladen": return self.aus(200, ["Muster 1991 Beispieltitel Nummer 1"])
         if LAGE.get("zaeh") and p.startswith("/z/"): __import__("time").sleep(LAGE["zaeh"])
         if p == "/tippen": return self.aus(200, LAGE.get("tippen") or {})
+        if p == "/entwuerfe": return self.aus(200, LAGE.get("entwuerfe") or {})
         if p == "/abgelehnt": return self.aus(200, LAGE.get("absagen") or [])
         if p == "/dokumente": return self.aus(200, [] if LAGE["fall"] == "leer" else MIT_PDF)
         if p.startswith("/vorrat/"):
@@ -419,6 +420,7 @@ class Bote(BaseHTTPRequestHandler):
             if p in ("/z/kalender", "/z/post/antwort", "/post/senden", "/z/post/gelesen", "/z/post/verschieben", "/z/anki/antwort"): return self.aus(202, {"wartet": True})
             return self.aus(503, {"fehler": "Zentrale nicht erreichbar"})
         if p == "/tippen": return self.aus(200, {"ok": True})
+        if p == "/entwuerfe": return self.aus(200, {"ok": True})
         if p == "/abgelehnt/weg":
             LAGE["absagen"] = [a for a in LAGE["absagen"] if a["kennung"] != d.get("kennung")]
             return self.aus(200, {"ok": True})

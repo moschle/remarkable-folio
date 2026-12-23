@@ -17,8 +17,17 @@ import (
 	"time"
 )
 
-// Diese Ordner bleiben für Claude unsichtbar, samt allem darunter.
+// Diese Ordner bleiben für Claude unsichtbar, samt allem darunter. Bei Ordnern genügt, dass das Wort im Namen
+// vorkommt ("Verwaltung 2026", "Alte Unterlagen"): lieber einer zu viel gesperrt. Dokumente nur bei genau diesem Namen.
 var gesperrt = map[string]bool{"verwaltung": true, "unterlagen": true, "verwaltungsunterlagen": true}
+
+func istGesperrt(e meta) bool {
+	n := strings.ToLower(strings.TrimSpace(e.Name))
+	if gesperrt[n] {
+		return true
+	}
+	return e.Typ == "CollectionType" && (strings.Contains(n, "verwaltung") || strings.Contains(n, "unterlagen"))
+}
 
 // dokumente liest die Notizbücher von xochitl.
 type dokumente struct{ dir, sicherung string }
@@ -79,7 +88,7 @@ func (d *dokumente) alle() (map[string]meta, error) {
 func frei(m map[string]meta, id string, alles bool) bool {
 	for i := 0; i < 50; i++ {
 		e, ok := m[id]
-		if !ok || e.Deleted || (!alles && gesperrt[strings.ToLower(strings.TrimSpace(e.Name))]) {
+		if !ok || e.Deleted || (!alles && istGesperrt(e)) {
 			return false
 		}
 		if e.Eltern == "" {

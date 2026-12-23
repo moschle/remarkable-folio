@@ -42,7 +42,12 @@ FocusScope {
         lade()
         if (ansicht === "dokumente" && dokLage !== "") waehleDokument()
     }
-    Component.onCompleted: if (aktiv) lade()
+    property bool entwurfDa: false         // erst nach dem Blick in die abgelegten Entwürfe wird gespeichert
+    Component.onCompleted: {
+        if (aktiv) lade()
+        netz.entwurf("claude", function(o) { if (o && o.text && feld.text === "") { feld.text = o.text; feld.cursorPosition = o.text.length } })
+        entwurfDa = true
+    }
 
     property bool unterwegs: false         // die Frage ist noch nicht angekommen, ein großes PDF braucht etwas
 
@@ -66,6 +71,7 @@ FocusScope {
         denkt = !!o.denkt
         zu = !!o.zu
         frei = o.frei === undefined ? -1 : o.frei
+        if (o.von !== undefined) von = o.von
         hat = true
         blatt.amEnde = true
         const kurz = v.slice(-40)          // mehr baut das Gerät bei jeder Antwort nur langsamer auf
@@ -106,6 +112,7 @@ FocusScope {
         }, 400000)
         return true
     }
+    property int von: 8                    // ab dieser Stunde ist Claude offen (Option der Zentrale)
     property string hinweis: ""            // warum ein Vorschlag nicht übernommen wurde; lade() räumt ihn nicht weg
     property bool entscheidet: false
     function entscheide(id, ja) {
@@ -355,7 +362,7 @@ FocusScope {
                 Image { anchors.verticalCenter: parent.verticalCenter; source: "qrc:/ark/icons/clock"; sourceSize.width: 40; sourceSize.height: 40 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: cl.frei === 0 ? "morgen wieder" : "ab 8 Uhr"
+                    text: cl.frei === 0 ? "morgen wieder" : "ab " + cl.von + " Uhr"
                     color: stil.grau
                     font.family: stil.sans; font.pixelSize: stil.text
                 }
@@ -379,7 +386,7 @@ FocusScope {
                     font.family: stil.schrift(text, stil.sans)
                     font.pixelSize: 32
                     cursorDelegate: Rectangle { width: 2; color: "black"; visible: feld.activeFocus }
-                    onTextChanged: art.tippt()
+                    onTextChanged: { art.tippt(); if (cl.entwurfDa) cl.netz.merkeEntwurf("claude", text ? { text: text } : null) }
                     Keys.onPressed: function(ev) {
                         const k = stil.taste(ev)
                         if (cl.persisch.taste(ev, feld)) { ev.accepted = true; return }

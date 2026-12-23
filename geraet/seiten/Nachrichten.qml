@@ -47,7 +47,10 @@ FocusScope {
     readonly property int seiten: Math.max(1, Math.ceil(chats.length / je))
 
     onAktivChanged: if (aktiv) frisch()
-    Component.onCompleted: if (aktiv) frisch()
+    Component.onCompleted: {
+        if (aktiv) frisch()
+        netz.entwurf("nachrichten", function(o) { for (const id in o) if (entwuerfe[id] === undefined) entwuerfe[id] = o[id] })
+    }
     function frisch() {
         lade()
         if (ansicht === "chat") ladeChat()
@@ -156,7 +159,11 @@ FocusScope {
     function zurueck() { if (!blatt.zurueck()) aeltere(); else blatt.amEnde = false }
 
     // ---------------------------------------------------------------- Schreiben
-    function merke() { if (offen) entwuerfe[offen] = feld.text }
+    function merke() {
+        if (!offen || (entwuerfe[offen] || "") === feld.text) return
+        if (feld.text) entwuerfe[offen] = feld.text; else delete entwuerfe[offen]
+        netz.merkeEntwurf("nachrichten", entwuerfe)
+    }
     function zurListe() {
         merke()
         ansicht = "liste"
@@ -173,6 +180,7 @@ FocusScope {
             sendet = false
             if (s === 200) {
                 delete entwuerfe[id]
+                netz.merkeEntwurf("nachrichten", entwuerfe)
                 if (id !== offen) return
                 feld.text = ""
                 lage = ""
@@ -452,7 +460,7 @@ FocusScope {
                     font.family: stil.schrift(text, stil.sans)
                     font.pixelSize: 32
                     cursorDelegate: Rectangle { width: 2; color: "black"; visible: feld.activeFocus }
-                    onTextChanged: { art.tippt(); if (na.lage === "fehler") na.lage = "" }
+                    onTextChanged: { art.tippt(); if (na.lage === "fehler") na.lage = ""; if (na.ansicht === "chat") na.merke() }
                     Keys.onPressed: function(ev) {
                         const k = stil.taste(ev)
                         ev.accepted = true

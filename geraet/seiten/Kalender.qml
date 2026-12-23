@@ -54,7 +54,7 @@ FocusScope {
         return monate[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? " " + d.getFullYear() : "")
     }
 
-    function blaettere(n) { montag = n === 0 ? heuteMontag() : plus(montag, 7 * n); selT = -1; selE = -1; ziel = null; zeige(false) }
+    function blaettere(n) { montag = n === 0 ? heuteMontag() : plus(montag, 7 * n); selT = -1; selE = -1; ziel = null; ausSuche = false; zeige(false) }
 
     // Ein ohne Netz angelegter Termin kam nicht an: steht da, solange der Kalender offen ist, und liegt als Entwurf
     // wieder im Formular. Erst beim Verlassen gilt die Meldung als gesehen.
@@ -73,7 +73,8 @@ FocusScope {
             const von = ganz ? -1 : min(e.von)
             let bis = ganz || !e.bis || e.bis.length <= 10 ? von + 60 : min(e.bis)
             if (!ganz && bis <= von) bis += 1440
-            entwurf = { titel: e.titel, tag: stil.tag(e.von), von: von, bis: bis, k: Math.max(0, kalender.indexOf(e.kalender)) }
+            const tage = ganz && e.bis ? Math.max(1, Math.round((stil.tag(e.bis) - stil.tag(e.von)) / 86400000) + 1) : 1
+            entwurf = { titel: e.titel, tag: stil.tag(e.von), von: von, bis: bis, k: Math.max(0, kalender.indexOf(e.kalender)), tage: tage }
         })
     }
     function absageGesehen() {
@@ -284,7 +285,12 @@ FocusScope {
     }
     // Aus der Suche in die Woche des Termins, der Termin ist dann markiert
     property var ziel: null
+    property string gesucht: ""           // letztes Suchwort: vom Treffer führt der Weg zurück in dieselbe Liste
+    property int suchSel: 0
+    property bool ausSuche: false
+    function zurSuche() { ausSuche = false; selT = -1; selE = -1; ansicht = "suche" }
     function springe(t) {
+        ausSuche = true
         const d = stil.tag(t.von)
         d.setDate(d.getDate() - (d.getDay() + 6) % 7)
         montag = d
@@ -329,9 +335,10 @@ FocusScope {
         case Qt.Key_N: case Qt.Key_Plus: neu(); break
         case Qt.Key_R: zeige(true); break
         case Qt.Key_M: zumMonat(); break
-        case Qt.Key_F: case Qt.Key_S: case Qt.Key_Slash: ansicht = "suche"; break
+        case Qt.Key_F: case Qt.Key_S: case Qt.Key_Slash: gesucht = ""; ansicht = "suche"; break
         case Qt.Key_Escape:
-            if (selT >= 0) { selT = -1; selE = -1 } else schliessen()
+            if (ausSuche) zurSuche()
+            else if (selT >= 0) { selT = -1; selE = -1 } else schliessen()
             break
         default: ev.accepted = false
         }
@@ -367,10 +374,11 @@ FocusScope {
             titel: kal.monat()
             neben: kal.absage || "KW " + kal.kw(kal.montag)
             lage: kal.absage ? "fehler" : kal.hat && kal.lage === "laden" ? "" : kal.lage === "laden" ? "wartet" : kal.lage === "einrichten" ? "" : kal.lage
-            taten: [{ s: "calendar", n: "monat" }, { s: "chevron_left", n: "vor" }, { s: "chevron_right", n: "nach" }, { s: "plus", n: "neu" }, { s: "lens", n: "suche" }, { s: "rotate", n: "frisch" }]
+            taten: (kal.ausSuche ? [{ s: "arrow_left", n: "zurSuche" }] : []).concat([{ s: "calendar", n: "monat" }, { s: "chevron_left", n: "vor" }, { s: "chevron_right", n: "nach" }, { s: "plus", n: "neu" }, { s: "lens", n: "suche" }, { s: "rotate", n: "frisch" }])
             onTitelGetippt: kal.blaettere(0)
             onTat: function(n) {
-                if (n === "monat") kal.zumMonat()
+                if (n === "zurSuche") kal.zurSuche()
+                else if (n === "monat") kal.zumMonat()
                 else if (n === "vor") kal.blaettere(-1)
                 else if (n === "nach") kal.blaettere(1)
                 else if (n === "neu") kal.neu()
@@ -766,18 +774,22 @@ FocusScope {
             readonly property int je: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss) / 112))
             readonly property int seite: Math.floor(sel / je)
             readonly property int seiten: Math.max(1, Math.ceil(treffer.length / je))
-            function beginne() { zeile.fasse() }
+            function beginne() {
+                if (kal.gesucht) { zeile.text = kal.gesucht; suche() }
+                zeile.fasse()
+            }
             function geh(n) { sel = Math.max(0, Math.min(treffer.length - 1, sel + n)) }
             function suche() {
                 const w = zeile.text.trim()
                 if (!w) return
                 gesucht = w
+                kal.gesucht = w
                 lage = "wartet"
                 kal.netz.hole("/z/kalender?suche=" + encodeURIComponent(w), function(s, o) {
                     if (!su || w !== gesucht) return
                     lage = s === 200 && o ? "" : s === 0 || s === 503 ? "netz" : "fehler"
                     satz = o && o.fehler && s !== 200 ? o.fehler : o && o.fehlt ? "wird noch eingelesen" : ""
-                    if (s === 200 && o) { treffer = o.termine; sel = 0 }
+                    if (s === 200 && o) { treffer = o.termine; sel = kal.suchSel < treffer.length ? kal.suchSel : 0; kal.suchSel = 0 }
                 })
             }
             function wann(t) {
@@ -796,8 +808,8 @@ FocusScope {
             Keys.onPressed: function(ev) {
                 const k = stil.taste(ev)
                 ev.accepted = true
-                if (k === Qt.Key_Escape) kal.ansicht = "woche"
-                else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && treffer[sel]) kal.springe(treffer[sel])
+                if (k === Qt.Key_Escape) { kal.gesucht = ""; kal.ansicht = "woche" }
+                else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && treffer[sel]) { kal.suchSel = sel; kal.springe(treffer[sel]) }
                 else ev.accepted = lenke(ev) || zeile.nimm(ev)
             }
             Kopf {
@@ -810,7 +822,7 @@ FocusScope {
                 onTat: function(n) {
                     if (n === "vor") su.geh(-su.je)
                     else if (n === "nach") su.geh(su.je)
-                    else kal.ansicht = "woche"
+                    else { kal.gesucht = ""; kal.ansicht = "woche" }
                 }
             }
             Suchzeile {
@@ -818,7 +830,7 @@ FocusScope {
                 stil: kal.stil
                 lenke: su.lenke
                 onLos: { if (text.trim() === su.gesucht && su.treffer[su.sel]) kal.springe(su.treffer[su.sel]); else su.suche() }
-                onZu: { if (leer) kal.ansicht = "woche"; else { text = ""; su.treffer = []; su.gesucht = ""; su.lage = "" } }
+                onZu: { kal.gesucht = ""; if (leer) kal.ansicht = "woche"; else { text = ""; su.treffer = []; su.gesucht = ""; su.lage = "" } }
             }
             Repeater {
                 model: su.treffer.slice(su.seite * su.je, (su.seite + 1) * su.je)
@@ -891,6 +903,7 @@ FocusScope {
             property date tag: kal.stil.tag(formLader.tag)
             property int von: start()         // Minuten, -1 = ganztägig
             property int bis: von + 60
+            property int tage: 1              // ganztägig: so viele Tage
             property int k: 0
             property string ziffern: ""
             property string lage: ""
@@ -900,15 +913,16 @@ FocusScope {
                 const e = kal.entwurf
                 if (!e) return
                 eingabe.text = e.titel
-                tag = e.tag; von = e.von; bis = e.bis; k = e.k
+                tag = e.tag; von = e.von; bis = e.bis; k = e.k; tage = e.tage || 1
             }
             function weg() {
-                kal.entwurf = eingabe.text.trim() ? { titel: eingabe.text, tag: tag, von: von, bis: bis, k: k } : null
+                kal.entwurf = eingabe.text.trim() ? { titel: eingabe.text, tag: tag, von: von, bis: bis, k: k, tage: tage } : null
                 kal.ansicht = "woche"
             }
 
             function start() { const d = new Date(); return Math.min(22, d.getHours() + 1) * 60 }
             function uhr(m) { const n = ((m % 1440) + 1440) % 1440; return stil.zwei(Math.floor(n / 60)) + ":" + stil.zwei(n % 60) }
+            function endeText() { const d = kal.plus(tag, tage - 1); return kal.kurz[(d.getDay() + 6) % 7] + " " + d.getDate() + "." + (d.getMonth() + 1) + "." }
             function tagText() { return kal.kurz[(tag.getDay() + 6) % 7] + " " + tag.getDate() + "." + (tag.getMonth() + 1) + "." }
             function setzeVon(m) {
                 const dauer = von >= 0 ? bis - von : 60
@@ -923,7 +937,7 @@ FocusScope {
                 ziffern = ""
                 if (f === 1) tag = kal.plus(tag, n)
                 else if (f === 2) { if (von === 0 && n < 0) von = -1; else setzeVon((von < 0 ? start() - 15 * n : von) + 15 * n) }      // unter 00:00 liegt "ganztägig", auch für den Finger
-                else if (f === 3) setzeBis(bis + 15 * n)
+                else if (f === 3) { if (von < 0) tage = Math.max(1, Math.min(60, tage + n)); else setzeBis(bis + 15 * n) }
                 else if (f === 4 && kal.kalender.length) k = (k + n + kal.kalender.length) % kal.kalender.length
             }
             function zeit(z) {
@@ -959,7 +973,7 @@ FocusScope {
                 if (lage === "wartet") return
                 const t = stil.iso(tag)
                 const o = { titel: titel, ganz: von < 0, kalender: kal.kalender[k] || "" }
-                if (von < 0) { o.von = t; o.bis = t }
+                if (von < 0) { o.von = t; o.bis = stil.iso(kal.plus(tag, tage - 1)) }
                 else {
                     o.von = t + "T" + uhr(von)
                     o.bis = stil.iso(kal.plus(tag, bis >= 1440 ? 1 : 0)) + "T" + uhr(bis)
@@ -1082,10 +1096,11 @@ FocusScope {
                 font.family: stil.sans; font.pixelSize: 36
             }
             Text {
-                visible: form.von >= 0
-                x: stil.rand + 72 + 190; y: stil.kopf + 224; height: 112
+                // ganztägig: rechts daneben das Ende, mit den Pfeilen oder Links/Rechts tageweise
+                x: stil.rand + 72 + (form.von < 0 ? 330 : 190); y: stil.kopf + 224; height: 112
                 verticalAlignment: Text.AlignVCenter
-                text: form.uhr(form.bis)
+                color: form.von < 0 && form.tage === 1 && form.f !== 3 ? stil.grau : "black"
+                text: form.von >= 0 ? form.uhr(form.bis) : form.tage === 1 ? "1 Tag" : "bis " + form.endeText()
                 font.family: stil.sans; font.pixelSize: 36
                 font.underline: form.f === 3
             }
