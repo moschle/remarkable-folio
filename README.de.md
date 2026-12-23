@@ -1,55 +1,61 @@
-# folio: Mail, Kalender, Claude und Anki in der Seitenleiste des reMarkable 2
+# folio: Mail, Kalender, Anki und Claude auf dem reMarkable 2
 
 *English: [README.md](README.md)*
 
-Acht Einträge in der **originalen** Seitenleiste: Kalender, Mail, Nachrichten, Claude, Anki, Fachtexte, Lexikon, Tippen. Kein Starter, kein zweites
-System, bedienbar mit dem Type Folio. Geschrieben wird weiter im Editor von reMarkable. Schriften und Symbole nimmt
-folio vom Gerät, sie liegen nicht in diesem Repository.
+folio ergänzt die Seitenleiste des reMarkable 2 um Mail, Kalender, Anki-Karten, ein Wörterbuch und Claude. Es ist für das
+Type Folio gemacht und geht auch mit dem Finger. Es gibt keinen eigenen Starter, und geschrieben wird weiter im Editor von reMarkable.
 
-> **Auf eigene Gefahr.** Getestet auf genau einem Gerät: reMarkable 2, Software **3.29.0.153**. Auf jeder anderen Version
-> bleibt alles original, nach einem Systemupdate muss folio neu eingebaut und oft angepasst werden. Sichere deine
-> Dokumente vorher. Kein Produkt von reMarkable, Anthropic oder Anki, von keinem davon unterstützt.
+**Vorweg:** Nötig sind SSH-Zugang, [xovi](https://github.com/asivery/xovi) und ein Home-Assistant-Server. Getestet ist es auf
+einem reMarkable 2 mit Software **3.29.0.153**, und außer mir hat es noch niemand eingebaut.
 
-![Kalender](bilder/kalender_quer.png)
-![Monatsansicht](bilder/monat_quer.png)
-![Claude](bilder/claude_quer.png)
-![Anki](bilder/anki_quer.png)
-![Anki-Karte mit Bild, Formel und Tabelle](bilder/anki_karte_quer.png)
-![Tippen üben](bilder/tippen_quer.png)
-![WLAN-Anmeldung](bilder/wlan_quer.png)
+<table>
+<tr><td width="50%"><img src="bilder/kalender_quer.png" alt="Kalender, Woche"><br><sub>Kalender, Woche</sub></td><td width="50%"><img src="bilder/monat_quer.png" alt="Kalender, Monat"><br><sub>Kalender, Monat</sub></td></tr>
+<tr><td width="50%"><img src="bilder/anki_quer.png" alt="Anki-Stapel"><br><sub>Anki-Stapel</sub></td><td width="50%"><img src="bilder/anki_karte_quer.png" alt="Anki-Karte mit Bild, Formel und Tabelle"><br><sub>Anki-Karte mit Bild, Formel und Tabelle</sub></td></tr>
+<tr><td width="50%"><img src="bilder/claude_quer.png" alt="Claude schlägt eine Änderung im Notizbuch vor"><br><sub>Claude schlägt eine Änderung im Notizbuch vor</sub></td><td width="50%"><img src="bilder/tippen_quer.png" alt="Tippen üben"><br><sub>Tippen üben</sub></td></tr>
+</table>
 
 *Vorschau am Rechner mit erfundenen Daten.*
 
 ## Was es kann
 
-| | |
-|---|---|
-| **Kalender** | Woche und Monat aus Home Assistant, Suche, neue Termine eintragen; ändern und löschen geht nicht |
-| **Mail** | mehrere IMAP-Konten in einer Liste, suchen, lesen, antworten, allen antworten, weiterleiten und neu schreiben (auf Wunsch mit S/MIME-Signatur), Notizbücher als PDF oder Word und PDFs samt Handschrift anhängen, in den Papierkorb legen, Anhänge ablegen |
-| **Claude** | Gespräch über das geöffnete Notizbuch oder ein PDF samt Markierungen und Handschrift; Änderungen am Notizbuch schlägt es nur vor, übernommen wird erst nach deinem Ja; frühere Gespräche lassen sich suchen |
-| **Anki** | Stapel als Baum zum Einklappen, Karten lernen, auch mit Bildern, Formeln und Tabellen, zurückstellen und aussetzen, Abgleich mit AnkiWeb |
-| **Lexikon** | Suche in freien Fachlexika mit Quellenangabe zum Zitieren, Wikipedia nur als gekennzeichneter Rückfall; zu jedem Artikel lässt sich Claude fragen |
-| **Nachschlagen** | langer Druck auf ein Wort in PDFs, E-Books und den eigenen Seiten: Englisch, Französisch, Latein (FreeDict), Persisch (Wiktionary, Bedeutungen englisch), Deutsch (DWDS, Wikipedia); auf Wunsch Claude; das Wort lässt sich als Anki-Karte ablegen. In Scans ohne erkannten Text geht es nicht |
-| **Nachrichten** | Telegram und andere über einen eigenen [mp02-gateway](https://github.com/moschle/kuckuck/tree/main/server/mp02-gateway) (Matrix): Chats lesen, Bilder ansehen, Text schreiben. Ohne diesen Server bleibt der Eintrag leer |
-| **Tippen** | Zehnfingerkurs für die deutsche und die persische Belegung, ohne Netz |
-| **Persisch schreiben** | persische Belegung mit eingeblendeter Tastatur, Umschrift in persische Schrift durch Claude; in Mail, Nachrichten und Claude |
-| **PDFs lesen** | Links reagieren auch auf Tipps knapp daneben; die Seitenübersicht zeigt auf Wunsch nur Seiten mit Notizen |
-| **WLAN-Anmeldung** | erscheint nur vor einer Anmeldeseite (Bibliotheken, Bahn): Text, Felder und Knöpfe ohne Browser; Seiten, die nur aus JavaScript bestehen, gehen nicht |
-| **PDF neben dem Text** | ein PDF rechts neben dem Notizbuch, in dem du schreibst (quer, neu) |
-| **Fachtexte** | Liste der PDF auf dem Heimserver, geladen wird bei Bedarf |
-| **Schreiben** (Mac) | Markdown aus einem Obsidian-Ordner und Notizbücher auf dem Gerät in beide Richtungen |
+**Mail**
+- mehrere IMAP-Konten in einer Liste, mit Suche
+- lesen, antworten, allen antworten, weiterleiten und neu schreiben, auf Wunsch mit S/MIME signiert
+- Notizbücher als PDF oder Word anhängen, PDFs samt Handschrift
 
-Die Einträge „Filter“, „Favoriten“, „Tags“, „Import“ und „Papierkorb“ blendet folio in der Seitenleiste aus. Der Papierkorb ist dann nur
-noch über die App von reMarkable erreichbar. Wer das nicht will, nimmt die Zeilen mit `visible: false` aus `geraet/qmd/folio.qmd`.
+**Kalender**
+- Woche und Monat aus Home Assistant, Suche
+- Termine eintragen; ändern und löschen geht nicht
 
-Ohne Netz zeigen die Seiten den letzten Stand; Antworten und Karten warten in einer Schlange.
+**Anki**
+- Stapel auf dem Gerät lernen, Abgleich mit AnkiWeb
+- Karten mit Bildern, Formeln und Tabellen; zurückstellen und aussetzen
+- kein Ton, dort steht ♪
 
-## Aufbau
+**Claude**
+- Fragen zum geöffneten Notizbuch oder zu einem PDF, samt Markierungen und Handschrift
+- schlägt Änderungen am Notizbuch vor und übernimmt sie erst nach deinem Ja
+- läuft über die kostenpflichtige API, Gesendetes geht an Anthropic
 
-    Seiten (QML in xochitl)  →  Bote (Go, auf dem Gerät)  →  Zentrale (Python, Home Assistant)
+**Lesen und nachschlagen**
+- langer Druck auf ein Wort in PDF oder E-Book öffnet das Wörterbuch: Englisch, Französisch und Latein nach Deutsch, Persisch
+  nach Englisch, deutsche Worterklärungen; in Scans ohne erkannten Text geht es nicht
+- das Wort als Anki-Karte ablegen
+- Suche in freien Fachlexika, mit Quellenangabe zum Zitieren
+- Links in PDFs reagieren auch auf Tipps knapp daneben, die Seitenübersicht zeigt auf Wunsch nur Seiten mit Notizen
+- ein PDF neben dem Notizbuch öffnen, in dem du schreibst (quer)
 
-Zugangsdaten für Mail, Claude und Anki liegen nur in den Optionen der Home-Assistant-App. Das Gerät kennt nur den
-Schlüssel zur Zentrale. Die Schnittstelle steht in [VERTRAG.md](VERTRAG.md).
+**Schreiben**
+- Markdown-Dateien aus einem Obsidian-Ordner und Notizbücher auf dem Gerät in beide Richtungen abgleichen (nur Mac)
+- Persisch tippen mit eingeblendeter Tastatur, oder Umschrift durch Claude in persische Schrift wandeln
+- Zehnfingerkurs für die deutsche und die persische Belegung, ohne Netz
+
+**Außerdem**
+- Telegram und andere Chats über einen eigenen [Matrix-Gateway](https://github.com/moschle/kuckuck/tree/main/server/mp02-gateway); ohne ihn bleibt der Eintrag leer
+- Anmeldung in öffentlichen WLANs, etwa in Bibliotheken und bei der Bahn, sofern die Seite ohne JavaScript geht
+- Liste der PDFs auf dem Heimserver, geladen wird bei Bedarf
+
+Ohne Netz zeigen die Seiten den letzten Stand. Antworten und gelernte Karten warten in einer Schlange.
 
 ## Voraussetzungen
 
@@ -76,15 +82,29 @@ geht folio von selbst zurück und schaltet seinen Autostart ab.
 
 ## Gut zu wissen
 
-- Claude läuft über die API und kostet je nach Nutzung. Gesendete Texte gehen an Anthropic. Ordner mit den Namen
-  „Verwaltung“, „Verwaltungsunterlagen“ und „Unterlagen“ sind für Claude gesperrt.
-- Die Oberfläche ist auf Deutsch, die Tastenbelegung ebenfalls.
-- Nur in der Vorschau oder mit Probedaten geprüft: Nachrichten senden, die Tastenkürzel für Persisch, Anki-Karten mit Bild, und das Bauen der Wörterbücher im Dockerfile.
-- Ton in Anki-Karten spielt das Gerät nicht ab, dort steht ♪.
-- Von unterwegs geht es über [Tailscale](https://tailscale.com): Home Assistant muss in deinem Tailnet sein, dann auf dem Gerät einmal
-  `/home/root/folio/tunnel anmelden NAME_DES_HEIMSERVERS` starten und den Link öffnen. Ohne das gehen die Bereiche nur im Heimnetz.
-- Neue Notizbücher aus dem Abgleich brauchen einen Neustart der Oberfläche. Er kommt nur, wenn zehn Minuten niemand
-  das Gerät benutzt hat.
+- **Auf eigene Gefahr.** Sichere deine Dokumente vorher. Auf jeder anderen Softwareversion bleibt am Gerät alles, wie es ist.
+  Nach einem Systemupdate muss folio neu eingebaut und oft angepasst werden.
+- folio blendet „Filter“, „Favoriten“, „Tags“, „Import“ und „Papierkorb“ in der Seitenleiste aus. Der Papierkorb ist dann nur noch
+  über die App von reMarkable erreichbar. Wer das nicht will, nimmt die Zeilen mit `visible: false` aus `geraet/qmd/folio.qmd`.
+- Ordner mit den Namen „Verwaltung“, „Verwaltungsunterlagen“ und „Unterlagen“ sind für Claude gesperrt.
+- Oberfläche und Tastenbelegung sind deutsch.
+- Von unterwegs geht es über [Tailscale](https://tailscale.com): Home Assistant muss in deinem Tailnet sein, dann auf dem Gerät
+  einmal `/home/root/folio/tunnel anmelden NAME_DES_HEIMSERVERS` starten und den Link öffnen.
+- Neue Notizbücher aus dem Obsidian-Abgleich brauchen einen Neustart der Oberfläche. Er kommt nur nach zehn Minuten ohne Benutzung.
+- Nur in der Vorschau oder mit Probedaten geprüft: Nachrichten senden, die Tastenkürzel für Persisch, Anki-Karten mit Bild und
+  das Bauen der Wörterbücher im Dockerfile.
+
+## Aufbau
+
+    Seiten (QML in xochitl)  →  Bote (Go, auf dem Gerät)  →  Zentrale (Python, Home Assistant)
+
+Passwörter und Schlüssel für Mail, Claude und Anki liegen in den Optionen der Home-Assistant-App. Das Gerät kennt nur den
+Schlüssel zum Server. Schriften und Symbole nimmt folio vom Gerät, sie liegen nicht in diesem Repository. Die Schnittstelle steht
+in [VERTRAG.md](VERTRAG.md).
+
+## Rückmeldung
+
+Wenn du es ausprobierst, schreib bitte ein [Issue](https://github.com/moschle/remarkable-folio/issues), auch wenn alles klappt.
 
 ## Spenden
 
@@ -94,3 +114,4 @@ folio ist kostenlos und bleibt es. Wer mag: [Liberapay](https://liberapay.com/mo
 
 [AGPL-3.0](LICENSE), weil die Zentrale das Paket [anki](https://github.com/ankitects/anki) benutzt. Fremde Teile:
 [THIRD_PARTY.md](THIRD_PARTY.md). Entstanden mit Claude Code.
+Kein Produkt von reMarkable, Anthropic oder Anki, von keinem davon unterstützt.
