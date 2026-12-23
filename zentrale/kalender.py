@@ -1,6 +1,8 @@
 import asyncio
+import json
 import logging
 import os
+import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -27,10 +29,10 @@ def bereit(optionen):
     return bool(kalender_liste(optionen))
 
 
-async def ha(methode, pfad, **kw):
+async def ha(methode, pfad, frist=15, **kw):
     url = os.environ.get("FOLIO_HA_URL", "http://supervisor/core/api") + pfad
     kopf = {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=frist)) as s:
         async with s.request(methode, url, headers=kopf, **kw) as r:
             r.raise_for_status()
             return await r.json()
@@ -54,6 +56,120 @@ def termin(e, name):
             "notiz": e.get("description") or "", "kalender": name, "von": von, "bis": bis, "ganz": ganz}
 
 
+class Vorrat:
+    """Termine von einem Jahr zurück bis einem Jahr voraus, monatsweise gemerkt, für Suche und Monatsansicht.
+
+    Auf einmal gefragt, braucht Home Assistant dafür zu lange und bleibt minutenlang belegt.
+    """
+    MONATE, PAUSE, NAH, FERN, FRISCH = 12, 2, 6 * 3600, 3 * 86400, 1800
+
+    def __init__(self, kalender, datei):
+        self.kalender, self.datei = kalender, datei
+        self.alt = asyncio.Event()
+        try:
+            self.monate = json.loads(datei.read_text())
+        except (OSError, ValueError):
+            self.monate = {}
+
+    def fenster(self):
+        """[(Abstand in Monaten, "2026-12")], das Nächstliegende zuerst."""
+        h = datetime.now(BERLIN).date()
+        n = h.year * 12 + h.month - 1
+        return [(a, f"{(n + a) // 12}-{(n + a) % 12 + 1:02}") for a in sorted(range(-self.MONATE, self.MONATE + 1), key=lambda a: (abs(a), -a))]
+
+    def faellig(self):
+        jetzt = time.time()
+        for a, m in self.fenster():
+            for eid, name in self.kalender:
+                am = self.monate.get(f"{eid} {m}", {}).get("am", 0)
+                if jetzt - am > (self.NAH if -1 <= a <= 2 else self.FERN):
+                    yield eid, name, m
+
+    async def hole(self, eid, name, m, frist=90):
+        von = date.fromisoformat(m + "-01")
+        bis = (von + timedelta(days=32)).replace(day=1)
+        params = {x: datetime.combine(t, datetime.min.time(), BERLIN).isoformat() for x, t in (("start", von), ("end", bis))}
+        self.monate[f"{eid} {m}"] = {"am": time.time(), "termine": [termin(e, name) for e in await ha("GET", f"/calendars/{eid}", frist, params=params)]}
+
+    def sichere(self):
+        gueltig = {f"{eid} {m}" for _, m in self.fenster() for eid, _ in self.kalender}
+        self.monate = {k: v for k, v in self.monate.items() if k in gueltig}
+        neu = self.datei.with_suffix(".neu")
+        neu.write_text(json.dumps(self.monate, ensure_ascii=False))
+        neu.replace(self.datei)
+
+    async def runde(self):
+        for n, (eid, name, m) in enumerate(list(self.faellig())):
+            if n % 10 == 9:
+                self.sichere()
+            try:
+                await self.hole(eid, name, m)
+            except (aiohttp.ClientError, TimeoutError, OSError, ValueError, KeyError) as e:
+                log.warning("Kalendervorrat %s %s: %s", name, m, type(e).__name__)
+                await asyncio.sleep(self.PAUSE * 10)
+            await asyncio.sleep(self.PAUSE)
+        self.sichere()
+
+    async def dauerlauf(self):
+        while True:
+            self.alt.clear()
+            try:
+                await self.runde()
+            except Exception:
+                log.exception("Kalendervorrat")
+            try:
+                await asyncio.wait_for(self.alt.wait(), 1800)
+            except TimeoutError:
+                pass
+
+    def veraltet(self, eid, von, bis):
+        """Neuer Termin: die Monate gleich noch einmal holen."""
+        for k, v in self.monate.items():
+            if k.startswith(eid + " ") and von[:7] <= k[-7:] <= bis[:7]:
+                v["am"] = 0
+        self.alt.set()
+
+    def suche(self, worte):
+        """Was kommt zuerst, dann Vergangenes, jeweils das Nächstliegende oben."""
+        heute, funde = datetime.now(BERLIN).date().isoformat(), {}
+        for eid, _ in self.kalender:
+            for _, m in self.fenster():
+                for t in self.monate.get(f"{eid} {m}", {}).get("termine", ()):
+                    if all(w in f"{t['titel']} {t['ort']} {t['notiz']}".casefold() for w in worte):
+                        funde.setdefault((t["von"], t["bis"], t["titel"].casefold()), t)
+        liste = sorted(funde.values(), key=lambda t: (t["von"][:10], not t["ganz"], t["von"], t["titel"].casefold()))
+        kommt = [t for t in liste if t["bis"][:10] >= heute]
+        return (kommt + [t for t in reversed(liste) if t["bis"][:10] < heute])[:200]
+
+    async def zeitraum(self, von, bis):
+        """Termine längerer Zeiträume aus dem Gemerkten; nur fehlende Monate fragen Home Assistant. -> (Termine, gestörte Kalender)"""
+        monate, t = [], von.replace(day=1)
+        while t <= bis:
+            monate.append(t.isoformat()[:7])
+            t = (t + timedelta(days=32)).replace(day=1)
+        async def fuelle(eid, name):
+            for m in monate:
+                if f"{eid} {m}" not in self.monate:
+                    try:
+                        await self.hole(eid, name, m, 12)
+                    except (aiohttp.ClientError, TimeoutError, OSError, ValueError, KeyError) as e:
+                        log.warning("Kalender %s %s nicht lesbar: %s", name, m, type(e).__name__)
+                        return name
+
+        fehler = [n for n in await asyncio.gather(*(fuelle(*k) for k in self.kalender)) if n]
+        da = [self.monate[k] for eid, _ in self.kalender for m in monate if (k := f"{eid} {m}") in self.monate]
+        if any(v["am"] and time.time() - v["am"] > self.FRISCH for v in da):     # im Hintergrund erneuern, für das nächste Mal
+            for v in da:
+                v["am"] = 0
+            self.alt.set()
+        a, b = von.isoformat(), bis.isoformat()
+        return [t for v in da for t in v["termine"] if t["von"][:10] <= b and t["bis"][:10] >= a], fehler
+
+    def fehlt(self):
+        """Noch nie gelesene Kalendermonate"""
+        return sum(f"{eid} {m}" not in self.monate for eid, _ in self.kalender for _, m in self.fenster())
+
+
 def tag(text, sonst):
     try:
         return date.fromisoformat(text[:10]) if text else sonst
@@ -63,11 +179,26 @@ def tag(text, sonst):
 
 def einrichten(app, optionen, daten):
     kalender = kalender_liste(optionen)
+    vorrat = Vorrat(kalender, daten / "kalender-vorrat.json")
+    lauf = None
+
+    async def start(_):
+        nonlocal lauf
+        if kalender and optionen.get("kalender_vorrat", True):
+            lauf = asyncio.create_task(vorrat.dauerlauf())
+
+    async def ende(_):
+        if lauf:
+            lauf.cancel()
+            await asyncio.gather(lauf, return_exceptions=True)
 
     async def lesen(request):
+        worte = request.query.get("suche", "").casefold().split()
+        if worte:
+            return web.json_response({"termine": vorrat.suche(worte), "fehlt": vorrat.fehlt()})
         von = tag(request.query.get("von"), datetime.now(BERLIN).date())
         bis = tag(request.query.get("bis"), von + timedelta(days=14))
-        if not 0 <= (bis - von).days <= 800:
+        if not 0 <= (bis - von).days <= 366:
             raise Fehler(400, "Zeitraum ungültig.")
         params = {"start": datetime.combine(von, datetime.min.time(), BERLIN).isoformat(),
                   "end": datetime.combine(bis + timedelta(days=1), datetime.min.time(), BERLIN).isoformat()}
@@ -75,8 +206,12 @@ def einrichten(app, optionen, daten):
         async def einer(eid, name):
             return [termin(e, name) for e in await ha("GET", f"/calendars/{eid}", params=params)]
 
-        ergebnisse = await asyncio.gather(*(einer(*k) for k in kalender), return_exceptions=True)
         termine, fehler = {}, []
+        if (bis - von).days > 14:      # so viel auf einmal überlastet Home Assistant
+            erg, gestoert = await vorrat.zeitraum(von, bis)
+            ergebnisse = [[t for t in erg if t["kalender"] == n] if n not in gestoert else TimeoutError() for _, n in kalender]
+        else:
+            ergebnisse = await asyncio.gather(*(einer(*k) for k in kalender), return_exceptions=True)
         for (_, name), erg in zip(kalender, ergebnisse):
             if isinstance(erg, BaseException):
                 log.warning("Kalender %s nicht lesbar: %s", name, type(erg).__name__)
@@ -131,7 +266,10 @@ def einrichten(app, optionen, daten):
         except aiohttp.ClientError as e:
             log.warning("Termin nicht angelegt: %s", type(e).__name__)
             raise Fehler(502, "Der Termin konnte nicht angelegt werden.") from None
+        vorrat.veraltet(eid, d["von"], d.get("bis") or d["von"])
         return web.json_response({"ok": True})
 
+    app.on_startup.append(start)
+    app.on_cleanup.append(ende)
     app.router.add_get("/kalender", lesen)
     app.router.add_post("/kalender", anlegen)

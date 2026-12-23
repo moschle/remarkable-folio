@@ -161,7 +161,7 @@ def test_antwort_und_anfrageform(u):
     assert eins["fallbacks"] == "default" and eins["output_config"] == {"effort": "medium"}
     assert "server-side-fallback-2026-07-01" in u.api.koepfe[0]["anthropic-beta"]
     assert u.api.koepfe[0]["Authorization"] == "Bearer sk-test"
-    assert [t["name"] for t in eins["tools"]] == ["aenderung_vorschlagen", "seiten_lesen"]
+    assert [t["name"] for t in eins["tools"]] == ["aenderung_vorschlagen", "seiten_lesen", "seite_ansehen", "dokument_suchen"]
     assert TEXT in eins["messages"][0]["content"][0]["text"]
     # Nur angehängt, Denkblock unverändert, unveränderte Seiten nicht noch einmal
     assert zwei["messages"][:1] == eins["messages"] and zwei["system"] == eins["system"]
@@ -308,6 +308,28 @@ def test_nur_eine_antwort_neustart_und_neu(u):
         assert Gespraech(a).frage("Vier")["verlauf"][-1]["text"] == "Hallo."
 
 
+def test_fruehere_gespraeche(u):
+    u.api.antworten = [("end_turn", [sagt("Das Gilgamesch-Epos.")]), ("end_turn", [sagt("Ja.")]), ("end_turn", [sagt("Wieder da.")])]
+    with u.baue() as a:
+        g = Gespraech(a)
+        archiv = lambda w="": a.get("/claude/archiv" + (f"?suche={w}" if w else ""))[1]["gespraeche"]
+        g.frage("Was ist das älteste Epos?")
+        g.post("/claude/neu")
+        g.frage("Regnet es?")
+        assert [(x["titel"], x["zeile"]) for x in archiv()] == [("Was ist das älteste Epos?", "Das Gilgamesch-Epos.")]
+        assert len(archiv("gilga")) == 1 and not archiv("nix")
+        gid = archiv()[0]["id"]
+        assert g.post("/claude/weglegen", id=gid)[0] == 200
+        assert archiv() == [] and g.post("/claude/oeffnen", id=gid)[0] == 404
+        assert g.post("/claude/weglegen", id=gid, zurueck=True)[0] == 200
+        assert g.post("/claude/oeffnen", id=gid)[0] == 200
+        assert [e["text"] for e in a.get("/claude")[1]["verlauf"]] == ["Was ist das älteste Epos?", "Das Gilgamesch-Epos."]
+        assert [x["titel"] for x in archiv()] == ["Regnet es?"]
+        g.frage("Und jetzt?")
+        assert "Gilgamesch" in str(u.api.anfragen[-1]["messages"][0])
+        assert g.post("/claude/oeffnen", id="../claude")[0] == 400
+
+
 def test_zeit(u, monkeypatch):
     uhr = [datetime(2026, 12, 23, 9, 0, tzinfo=claude_.BERLIN).timestamp()]
     monkeypatch.setattr(claude_.Claude, "jetzt", lambda self: datetime.fromtimestamp(uhr[0], claude_.BERLIN))
@@ -406,3 +428,90 @@ def test_lexikonartikel_als_material(u, monkeypatch):
     assert "ahd. geba" in u.api.anfragen[0]["messages"][0]["content"][0]["text"] and 'name="Gabe (DWDS)"' in str(u.api.anfragen[0])
     assert not any("aenderung" in e for e in d["verlauf"])
     assert "Lexikonartikel" in str(u.api.anfragen[1]["messages"][-1])
+
+
+PDFID = "00000000-0000-4000-8000-000000000001"
+
+
+def buch(zahl):
+    f = BytesIO()
+    c = canvas.Canvas(f, pagesize=(400, 600))
+    for n in range(1, zahl + 1):
+        for i in range(40):
+            c.drawString(20, 580 - i * 14, f"Seite{n} Zeile {i} " + "wort " * 8)
+        c.showPage()
+    c.save()
+    return f.getvalue()
+
+
+def beschrieben():
+    from rmscene import scene_items as si
+    from rmscene import scene_stream as ss
+    from rmscene.crdt_sequence import CrdtSequenceItem
+    from rmscene.tagged_block_common import CrdtId
+    ebene, bloecke = CrdtId(0, 11), list(simple_text_document(""))
+    def dazu(art, nr, wert):
+        return art(ebene, CrdtSequenceItem(CrdtId(1, nr), CrdtId(0, 0), CrdtId(0, 0), 0, wert))
+    punkte = [si.Point(x=x, y=200 + x / 5, speed=0, direction=0, width=16, pressure=200) for x in range(-300, 300, 10)]
+    bloecke += [dazu(ss.SceneGlyphItemBlock, 500, si.GlyphRange(0, 10, "wichtige Stelle", si.PenColor.YELLOW, [si.Rectangle(-200, 100, 300, 40)])),
+                dazu(ss.SceneLineItemBlock, 501, si.Line(si.PenColor.BLACK, si.Pen.FINELINER_2, punkte, 2.0, 0))]
+    f = BytesIO()
+    write_blocks(f, bloecke)
+    return base64.b64encode(f.getvalue()).decode()
+
+
+def test_pdf(u):
+    from PIL import Image
+    stand = PDFID + "_1f-2a"
+    dok = {"id": PDFID, "name": "Buch", "pdf": stand, "hier": 4,
+           "blaetter": [{"pdf": n} for n in range(80)]}
+    dok["blaetter"][1] = {"pdf": 1, "weg": True}
+    dok["blaetter"][6]["rm"] = beschrieben()          # ohne die gelöschte: Seite 6
+    u.api.antworten = [
+        ("tool_use", [ruft("seite_ansehen", "t1", seiten="6"), ruft("dokument_suchen", "t2", worte="seite9 ZEILE"),
+                      ruft("aenderung_vorschlagen", "t3", alt="Seite9", neu="x"), ruft("seiten_lesen", "t4", seiten="2")]),
+        ("end_turn", [sagt("Gesehen.")]), ("end_turn", [sagt("Ja.")]), ("end_turn", [sagt("Umgeblättert.")])]
+    with u.baue() as a:
+        g = Gespraech(a)
+        assert g.post("/claude/frage", text="?", dokument=dok)[0] == 409
+        leg = lambda s, roh: a.lauf(a.anfrage("PUT", f"/claude/pdf?stand={s}", data=roh))[0]
+        assert leg(stand, b"kein") == 422 and leg("../../x", buch(1)) == 422
+        assert leg(stand, buch(80)) == 200 and a.get(f"/claude/pdf?stand={stand}")[1]["da"]
+        g.frage("Was meint die Randnotiz?", dok)
+        g.frage("Und?", dok)
+        g.frage("Und hier?", dok | {"hier": 5})
+    eins, zwei, drei, vier = u.api.anfragen
+    t = eins["messages"][0]["content"][0]["text"]
+    assert 'seiten="79"' in t and '<seite nr="4" offen="ja">\nSeite5 Zeile 0' in t and len(t) < 6000
+    assert "[Vom Nutzer markiert: wichtige Stelle]" in t and "steht Handschrift" in t and "Seite20 " not in t
+    sicht, fund, fest, zweite = zwei["messages"][-1]["content"]
+    b = Image.open(BytesIO(base64.b64decode(sicht["content"][1]["source"]["data"])))
+    assert sicht["content"][0]["text"] == "Seite 6:" and max(b.size) == 1568 and b.convert("L").getextrema()[0] < 60
+    assert '<seite nr="8">' in fund["content"] and fund["content"].count("<seite") == 1
+    assert fest["is_error"] and "Seite3 Zeile 39" in zweite["content"]
+    # Bilder gehen nur einmal mit, Unverändertes nicht noch einmal; nach dem Umblättern kommt die neue Seite
+    assert "image/jpeg" not in json.dumps(drei) and "[Bild, bei Bedarf" in json.dumps(drei, ensure_ascii=False)
+    assert "Unverändert." in drei["messages"][-1]["content"][0]["text"]
+    assert '<seite nr="5" offen="ja">' in vier["messages"][-1]["content"][0]["text"]
+
+
+def test_handschrift_im_notizbuch(u):
+    dok = {"id": "d9", "name": "Heft", "seiten": [{"id": "s1", "rm": beschrieben()}]}
+    u.api.antworten = [("tool_use", [ruft("seite_ansehen", "t1", seiten="1")]), ("end_turn", [sagt("Da steht etwas.")])]
+    with u.baue() as a:
+        Gespraech(a).frage("Lies das", dok)
+    assert "steht Handschrift" in u.api.anfragen[0]["messages"][0]["content"][0]["text"]
+    assert u.api.anfragen[1]["messages"][-1]["content"][0]["content"][1]["type"] == "image"
+
+
+def test_altes_gespraech_bekommt_neue_werkzeuge(u):
+    u.api.antworten = [("end_turn", [sagt("Alt.")]), ("end_turn", [sagt("Neu.")])]
+    with u.baue() as a:
+        Gespraech(a).frage("Eins")
+    datei = u.tmp / "daten/claude.json"
+    z = json.loads(datei.read_text())
+    datei.write_text(json.dumps(z | {"werkzeuge": z["werkzeuge"][:2]}))
+    with u.baue() as a:
+        Gespraech(a).frage("Zwei")
+    zwei = u.api.anfragen[1]
+    assert len(zwei["tools"]) == 4 and len(zwei["messages"]) == 1 and "Du: Alt." in zwei["messages"][0]["content"][0]["text"]

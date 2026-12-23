@@ -12,17 +12,34 @@ def gleich(was, ist, soll):
         print("  FEHLER", was, "ist", repr(ist), "soll", repr(soll))
 
 
+def QTestHalt(f, x, y):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    QTest.mousePress(f.v, Qt.LeftButton, Qt.NoModifier, QPoint(x, y)); QTest.qWait(1000)
+    QTest.mouseRelease(f.v, Qt.LeftButton, Qt.NoModifier, QPoint(x, y)); QTest.qWait(200)
+
+
 def wahr(was, ist):
     gleich(was, bool(ist), True)
 
 
-def laufe(Fenster, attrappe, warte, meldungen):
+def laufe(Fenster, attrappe, warte, meldungen, teil=""):
+    """teil: "quer", "hoch", "rest" oder "tippen"; leer = alles"""
+    schluss = lambda: (gleich("Meldungen von QML", meldungen, []), print(f"{ZAHL[0]} Prüfungen, {len(FEHLER)} Fehler"), [print(" ", x) for x in FEHLER], 1 if FEHLER else 0)[-1]
     normal = dict(fall="normal", netz=True, vorrat=True, claude="normal")
     auftraege = lambda pfad: [a for a in attrappe.AUFTRAEGE if a[0] == pfad]
+    if teil == "tippen":
+        tippen(Fenster, attrappe, warte, normal, auftraege)
+        gleich("Meldungen von QML", meldungen, [])
+        print(f"{ZAHL[0]} Prüfungen, {len(FEHLER)} Fehler")
+        return 1 if FEHLER else 0
+    if teil == "nachschlag":
+        nachschlagen(Fenster, attrappe, warte, normal, auftraege)
+        return schluss()
     heute = datetime.date.today()
     montag = heute - datetime.timedelta(days=heute.weekday())
 
-    for hoch in (False, True):
+    for hoch in {"": (False, True), "quer": (False,), "hoch": (True,)}.get(teil, ()):
         b, h = (1404, 1872) if hoch else (1872, 1404)
         lage = "hoch" if hoch else "quer"
 
@@ -53,9 +70,21 @@ def laufe(Fenster, attrappe, warte, meldungen):
         a = auftraege("/z/kalender")
         wahr("ganztägig", len(a) == 2 and a[1][2].get("ganz") is True and len(a[1][2].get("von", "")) == 10)
         f.tasten("N,Escape"); gleich("Esc im Formular", k.property("ansicht"), "woche")
-        # Finger: Plus in der Titelzeile (dritter Knopf von rechts)
-        f.tipp(b - 44 - 88 - 96 + 44, 114 + 60); gleich("Tipp auf Plus", k.property("ansicht"), "neu")
+        # Finger: Plus in der Titelzeile (vierter Knopf von rechts)
+        f.tipp(b - 44 - 88 - 2 * 96 + 44, 114 + 60); gleich("Tipp auf Plus", k.property("ansicht"), "neu")
         f.tasten("Escape")
+        f.tasten("S,text:chor,Return"); warte(400); gleich("Suche", k.property("ansicht"), "suche")
+        f.tasten("Return"); warte(400); gleich("zum Termin", (k.property("ansicht"), k.property("selT")), ("woche", 0))
+        wahr("Termin markiert", "Chor" in k.property("tage").toVariant()[0]["termine"][k.property("selE")]["titel"])
+        f.tasten("H,M"); warte(300); m = [x for x in k.childItems() if x.metaObject().className().startswith("Monat")][0]
+        gleich("M: Monat", (k.property("ansicht"), m.property("tag").toString("yyyy-MM-dd")), ("monat", heute.isoformat()))
+        wahr("Termine im Monat", len(m.property("termine").toVariant()) > 0)
+        f.tasten("Down,Right"); gleich("Pfeile gehen durch die Tage", m.property("tag").toString("yyyy-MM-dd"), (heute + datetime.timedelta(days=8)).isoformat())
+        f.tasten("Return"); d = heute + datetime.timedelta(days=8)
+        gleich("Enter: die Woche des Tages", (k.property("ansicht"), k.property("montag").toString("yyyy-MM-dd")), ("woche", (d - datetime.timedelta(days=d.weekday())).isoformat()))
+        f.tasten("M,PageDown,Escape,H"); gleich("Esc: zurück zur Woche", (k.property("ansicht"), k.property("montag").toString("yyyy-MM-dd")), ("woche", montag.isoformat()))
+        f.tasten("M,N"); gleich("N im Monat: neuer Termin", k.property("ansicht"), "neu"); f.tasten("Escape")
+        f.tasten("S,text:chor,Return"); warte(400); f.tasten("Return"); warte(400)
         zu = z.property("zu"); f.tasten("Escape,Escape"); wahr("Esc oben: schliessen", z.property("zu") > zu)
         f.zu()
 
@@ -93,7 +122,7 @@ def laufe(Fenster, attrappe, warte, meldungen):
         erste = p.property("mails").toVariant()[p.property("sel")]["id"]
         f.tasten("Backspace"); warte(400)
         a = auftraege("/z/post/verschieben")
-        gleich("Rücktaste: Papierkorb", [x[2] for x in a], [{"id": erste, "ziel": "papierkorb"}])
+        gleich("Rücktaste: Papierkorb", [x[2] for x in a], [{"ids": [erste], "ziel": "papierkorb"}])
         wahr("aus der Liste verschwunden", erste not in [m["id"] for m in p.property("mails").toVariant()])
         f.tasten("Return"); warte(300); f.tasten("Backspace"); gleich("Rücktaste in der Mail: zurück", (p.property("ansicht"), len(auftraege("/z/post/verschieben"))), ("liste", 1))
         f.tasten("Return"); warte(300); f.tasten("Delete"); warte(400)
@@ -120,9 +149,30 @@ def laufe(Fenster, attrappe, warte, meldungen):
         gleich("abgelehnt: Entwurf bleibt offen", p.property("ansicht"), "neu"); f.tasten("Escape")
         f.tasten("P"); warte(400); gleich("P: Papierkorb", (p.property("ordner"), len(p.property("mails").toVariant())), ("papierkorb", 3))
         f.tasten("Backspace"); warte(400); gleich("zurückholen", auftraege("/z/post/verschieben")[-1][2]["ziel"], "zurueck")
-        f.tasten("P"); warte(300); gleich("P: Eingang", p.property("ordner"), "eingang")
+        f.tasten("Escape"); warte(300); gleich("Esc: Eingang", p.property("ordner"), "eingang")
         f.tasten("G"); warte(300); gleich("G: Gesendet", p.property("ordner"), "gesendet")
-        f.tasten("G"); warte(300)
+        f.tipp(100, 114 + 60); warte(300); gleich("Tipp auf Eingang", p.property("ordner"), "eingang")
+        f.tipp(500, 114 + 60); warte(300); gleich("Tipp auf Papierkorb", p.property("ordner"), "papierkorb")
+        f.tipp(100, 114 + 60); warte(300)
+        n = len(auftraege("/z/post/verschieben"))
+        zeile = lambda i: (400, 114 + 120 + 122 * i + 60)
+        QTestHalt(f, *zeile(0)); wahr("lange gedrückt: markiert", p.property("waehlt") and p.property("zahl") == 1)
+        f.tipp(*zeile(1)); gleich("zweite dazu", p.property("zahl"), 2)
+        ids = [m["id"] for m in p.property("mails").toVariant()[:2]]
+        f.tasten("Delete"); warte(500); a = auftraege("/z/post/verschieben")
+        gleich("beide gelöscht", (len(a), sorted(a[-1][2]["ids"]), p.property("waehlt")), (n + 1, sorted(ids), False))
+        f.tasten("Ctrl+F,text:noten,Return"); warte(500); gleich("Suche", [m["id"] for m in p.property("mails").toVariant()], ["m8"])
+        f.tasten("Return"); warte(300); gleich("Treffer offen", (p.property("ansicht"), p.property("offen")), ("mail", "m8"))
+        f.tasten("Escape"); gleich("zurück zu den Treffern", (p.property("ansicht"), p.property("suche")), ("liste", "noten"))
+        f.tasten("Escape"); warte(400); wahr("Esc: ganze Liste", p.property("suche") == "" and len(p.property("mails").toVariant()) > 3)
+        i = [m["id"] for m in p.property("mails").toVariant()].index("m8"); p.setProperty("sel", i); f.tasten("Return"); warte(400)
+        f.tasten("Shift+A"); gleich("allen antworten", p.property("ansicht"), "alle"); f.tasten("text:Ja,Ctrl+Return"); warte(400)
+        d = auftraege("/post/senden")[-1][2]; gleich("geht an alle", (d.get("id"), d.get("alle")), ("m8", True))
+        f.tasten("W"); warte(300); gleich("weiterleiten", p.property("ansicht"), "weiter"); f.tasten("text:jon,Return,Ctrl+Return"); warte(400)
+        d = auftraege("/post/senden")[-1][2]; gleich("weitergeleitet", (d.get("weiter"), d.get("mit"), d.get("an"), d["betreff"][:4], d.get("id")), ("m8", [1, 2], "jonas@chor.example", "Fwd:", None))
+        f.tasten("A,text:Unsinn"); knopf = f.v.rootObject(); f.tipp(b - 32 + 20 - 88 - 4 * 96 + 44, 114 + 60); warte(200)
+        gleich("Entwurf gelöscht", p.property("ansicht"), "liste"); wahr("und zurückzuholen", p.property("verworfen") is not None)
+        f.tipp(200, h - 32); warte(300); gleich("zurückgeholt", p.property("ansicht"), "antwort"); f.tasten("Escape,Escape")
         zu = z.property("zu"); f.tasten("Escape"); wahr("Esc oben: schliessen", z.property("zu") > zu)
         f.zu()
 
@@ -146,6 +196,11 @@ def laufe(Fenster, attrappe, warte, meldungen):
         a = auftraege("/claude/uebernehmen")
         gleich("übernommen", (len(a), a[0][2].get("aenderung") if a else None), (1, "a1"))
         gleich("Fokus wieder im Feld", c.property("fokus"), "eingabe")
+        f.tasten("Ctrl+F"); warte(300); gleich("frühere Gespräche", (c.property("ansicht"), len(c.property("fruehere").toVariant())), ("archiv", 3))
+        f.tasten("text:kapitel"); warte(1000); gleich("Suche im Archiv", len(c.property("fruehere").toVariant()), 1)
+        f.tasten("Return"); warte(400); gleich("geöffnet", (c.property("ansicht"), auftraege("/z/claude/oeffnen")[-1][2]["id"][:10]), ("gespraech", "2026-12-20"))
+        f.tasten("Ctrl+F"); warte(300); f.tasten("Delete"); warte(300); wahr("weggelegt", c.property("weggelegt").toVariant())
+        f.tasten("Delete"); warte(300); gleich("und zurück", [a[2]["zurueck"] for a in auftraege("/z/claude/weglegen")], [False, True]); f.tasten("Escape")
         c.waehleDokument(); warte(300); gleich("Auswahl des Textes", c.property("ansicht"), "dokumente")
         f.tasten("Down,Return"); gleich("Text gewählt", c.property("dokument").toVariant().get("id"), "d0")
         f.tasten("text:Und jetzt?,Return"); warte(300)
@@ -164,7 +219,7 @@ def laufe(Fenster, attrappe, warte, meldungen):
         f.tasten("Left"); gleich("Links klappt ein", (zeilen(), auftraege("/z/anki/klappen")[-1][2]), (3, {"stapel": 1, "zu": True}))
         f.tasten("Right"); gleich("Rechts klappt aus", (zeilen(), an.property("ansicht")), (4, "stapel"))
         f.tasten("Down,Up,Return"); gleich("Enter: Karten", an.property("ansicht"), "karte")
-        gleich("Karten im Vorrat", len(an.property("karten").toVariant()), 5)
+        gleich("Karten im Vorrat", len(an.property("karten").toVariant()), 8)
         f.tasten("3"); gleich("verdeckt keine Bewertung", len(auftraege("/z/anki/antwort")), 0)
         f.tasten("Space"); wahr("Leertaste deckt auf", an.property("offen"))
         attrappe.LAGE["netz"] = False                       # nächste Karte ohne Netz
@@ -176,10 +231,20 @@ def laufe(Fenster, attrappe, warte, meldungen):
         f.tasten("Space,1,Space,4"); gleich("1 und 4", [x[2].get("note") for x in auftraege("/z/anki/antwort")], [3, 1, 4])
         attrappe.LAGE["netz"] = True
         f.tasten("Z"); gleich("Z nimmt zurück", (an.property("nr"), len(auftraege("/z/anki/zurueck"))), (2, 1))
+        f.tasten("text:-"); f.tasten("text:@"); warte(200)
+        gleich("zurückgestellt und ausgesetzt", (an.property("nr"), [(x[2]["karte"], x[2]["art"]) for x in auftraege("/z/anki/weglegen")]),
+               (4, [(3, "zurueckstellen"), (4, "aussetzen")]))
+        f.tasten("Z"); gleich("Z holt sie wieder", an.property("nr"), 3)
+        f.tasten("Space,3,Space,3,Space"); warte(300)
+        if b > h:
+            wahr("hohe Karte: die Antwort steht im Bild", an.property("ueberhang") > 0 and an.property("schub") > 0)
+            f.tasten("Up,Up"); gleich("nach oben", an.property("schub"), 0)
+        f.tasten("3,Space"); warte(200); gleich("Bild ersetzt die Frage", an.property("ueberhang"), 0)
         f.tasten("Escape"); gleich("Esc: Stapel", an.property("ansicht"), "stapel")
         zu = z.property("zu"); f.tasten("Escape"); wahr("Esc oben: schliessen", z.property("zu") > zu)
         f.zu()
 
+    if teil in ("quer", "hoch"): return schluss()
     print("Fachtexte")
     attrappe.setze(**normal)
     f = Fenster("fachtexte"); t = f.seite(); z = f.v.rootObject()
@@ -192,6 +257,8 @@ def laufe(Fenster, attrappe, warte, meldungen):
     gleich("geladen", [a[2]["id"] for a in auftraege("/fachtexte/laden")], ["t1"])
     f.tasten("Return"); warte(300); gleich("nicht doppelt", len(auftraege("/fachtexte/laden")), 1)
     f.tasten("Escape"); gleich("Esc leert die Suche", zahl(), 25)
+    f.tipp(400, 114 + 120 + 44); f.tasten("text:muster"); gleich("Suche mit dem Finger", zahl(), 22)
+    f.tipp(1872 - 32 - 68 - 44, 114 + 120 + 44); gleich("Kreuz leert", zahl(), 25)
     f.tasten("Down,Down,Return"); warte(400); gleich("Fehler steht da", t.property("satz"), "Diesen Text gibt es nicht mehr.")
     zu = z.property("zu"); f.tasten("Escape"); wahr("Esc: schliessen", z.property("zu") > zu)
     f.zu()
@@ -266,6 +333,47 @@ def laufe(Fenster, attrappe, warte, meldungen):
     a = auftraege("/z/kalender"); gleich("Termin überlebt Esc", a and a[0][2]["titel"], "Zahnarzt")
     f.zu()
 
+    print("Persisch und Nachrichten")
+    attrappe.setze(**normal)
+    from PySide6.QtCore import QObject as Q
+    print("Ohne Type Folio")
+    for name, taste in (("claude", ""), ("lexikon", ""), ("fachtexte", ""), ("nachrichten", "Return"), ("post", "N"), ("kalender", "n")):
+        f = Fenster(name); f.folio.setProperty("typeFolio", False); blenden = []
+        stil = f.folio.findChild(Q, "stil"); stil.blende.connect(lambda auf, l=blenden: l.append(auf))
+        if taste: f.tasten(taste)
+        warte(300); f.tipp(1872 - 12 - 44, 114 + 60); warte(200)
+        fokus = f.v.activeFocusItem()
+        gleich(name + ": Knopf blendet ein, Feld hat den Fokus", (blenden, fokus is not None and fokus.property("cursorPosition") is not None), ([True], True))
+        f.folio.setProperty("tastatur", 500); warte(200); f.tipp(1872 - 12 - 44, 114 + 60); warte(200); gleich(name + ": und aus", blenden, [True, False])
+        f.zu()
+
+    attrappe.setze(**normal)
+    f = Fenster("nachrichten"); x = f.seite(); warte(400); ps = f.folio.findChild(Q, "persisch")
+    gleich("ohne Archiv", len(x.property("chats").toVariant()), 4)
+    f.tasten("Return"); warte(500)
+    gleich("Chat offen", (x.property("ansicht"), x.property("name")), ("chat", "Narges"))
+    gleich("gelesen gemeldet, einmal", [a[2]["nachricht"] for a in auftraege("/z/nachrichten/gelesen")], ["$6"])
+    f.tasten("Ctrl+Space,text:sghl"); text = lambda: x.property("entwurf")
+    gleich("persische Belegung", (text(), ps.property("spicker")), ("سلام", True))
+    f.tasten("Shift+Space"); gleich("Halbabstand", text(), "سلام\u200c")
+    f.tasten("Ctrl+K"); gleich("Spicker weg, Belegung bleibt", (ps.property("spicker"), ps.property("an")), (False, True))
+    f.tasten("Ctrl+Space,Return"); warte(700)
+    gleich("gesendet", [a[2]["text"] for a in auftraege("/z/nachrichten/senden")], ["سلام\u200c"]); gleich("Feld leer", text(), "")
+    f.tasten("text:delam barat tang shode,Ctrl+P"); warte(700); gleich("Umschrift gewandelt", text(), "دلم برات تنگ شده")
+    f.tasten("Ctrl+P"); gleich("und zurück", text(), "delam barat tang shode")
+    f.tasten("Shift+Return,text:fehler,Ctrl+P"); warte(500); gleich("Fehler lässt den Text", (text(), ps.property("satz")), ("delam barat tang shode\nfehler", "Claude ist gerade nicht erreichbar."))
+    f.tasten("Ctrl+W"); warte(200); gleich("zur Liste", x.property("ansicht"), "liste")
+    f.tasten("Down,Return"); warte(400); gleich("anderer Chat, leeres Feld", text(), "")
+    f.tasten("text:kaputt,Return"); warte(500); gleich("Fehlschlag behält den Text", (x.property("lage"), text()), ("fehler", "kaputt"))
+    f.tasten("Ctrl+W,Up,Return"); warte(400); gleich("Entwurf bleibt je Chat", text(), "delam barat tang shode\nfehler")
+    n = len(attrappe.ANFRAGEN); attrappe.ZUSTAND["version"] += 1; warte(900)
+    wahr("Neues kommt von selbst", any(a.startswith("/z/nachrichten/chat") for a in attrappe.ANFRAGEN[n:]))
+    for _ in range(6): f.tasten("PageUp")
+    warte(600); wahr("Älteres nachgeladen", len(x.property("frueher").toVariant()) == 20)
+    f.tasten("Ctrl+W,Ctrl+W"); f.folio.setProperty("aktiv", False); warte(300); n = len(attrappe.ANFRAGEN); attrappe.ZUSTAND["version"] += 1; warte(1500)
+    gleich("Ruhe, wenn nicht aktiv", len(attrappe.ANFRAGEN), n)
+    f.zu()
+
     print("Ruhe, wenn nicht aktiv")
     for seite in ("kalender", "post", "claude", "anki"):
         attrappe.setze(**dict(normal, claude="denkt"))
@@ -304,6 +412,8 @@ def laufe(Fenster, attrappe, warte, meldungen):
     attrappe.setze(**dict(normal, fall="fehler"))
     f = Fenster("wlan"); gleich("nicht lesbar", f.seite().property("lage"), "fehler"); f.zu()
 
+    tippen(Fenster, attrappe, warte, normal, auftraege)
+
     print("Zeitüberschreitung")
     attrappe.setze(**dict(normal, vorrat=False, langsam=3))
     f = Fenster("post", aktiv=False)
@@ -327,7 +437,174 @@ def laufe(Fenster, attrappe, warte, meldungen):
     wahr("nach einer Antwort wieder neue Kennung", len(a) == 2 and a[0][1] != a[1][1])
     f.zu(); warte(3000)
 
-    gleich("Meldungen von QML", meldungen, [])
-    print(f"{ZAHL[0]} Prüfungen, {len(FEHLER)} Fehler")
-    for x in FEHLER: print(" ", x)
-    return 1 if FEHLER else 0
+    return schluss()
+
+
+def tippen(Fenster, attrappe, warte, normal, auftraege):
+    import json, os, re
+    from PySide6.QtCore import QMetaObject, Q_ARG, Qt, QObject
+    seiten = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "geraet", "seiten")
+    # persisches Zeichen -> Taste, unabhängig von der Seite aus Belegung.js gelesen
+    text = open(os.path.join(seiten, "Belegung.js"), encoding="utf-8").read().replace("HALB", '"\\u200c"')
+    listen = [json.loads(x) for x in re.findall(r"\[(?:\"(?:[^\"\\]|\\.)*\"(?:, )?)+\]", text)]
+    zeilen = [z for z in listen if len(z) > 5]
+    taste = {}
+    for i in range(0, len(zeilen), 4):
+        de, deU, fa, faU = zeilen[i:i + 4]
+        taste.update({f: d for d, f in list(zip(deU, faU)) + list(zip(de, fa)) if f})
+    ruf = lambda t, name, *a: QMetaObject.invokeMethod(t, name, Qt.DirectConnection, *[Q_ARG("QVariant", x) for x in a])
+
+    for hoch in (False, True):
+        b, h = (1404, 1872) if hoch else (1872, 1404)
+        print("Tippen", "hoch" if hoch else "quer")
+        attrappe.setze(**dict(normal, netz=False, tippen={}))
+        f = Fenster("tippen", b, h); t = f.seite()
+        gleich("Lektion 1 ohne Netz", (t.property("sprache"), t.property("lektion"), t.property("ansicht")), ("de", 0, "ueben"))
+        wahr("nur f d j k", set(t.property("vorlage")) <= set("fjdk "))
+        erst = t.property("soll")
+        f.taste("text:" + ("j" if erst != "j" else "f")); gleich("falsch rückt nicht vor", (t.property("pos"), t.property("falsch"), t.property("fehler")), (0, True, 1))
+        f.taste("text:ü"); gleich("noch einmal falsch zählt einmal", t.property("fehler"), 1)
+        f.taste("text:" + erst); gleich("richtig rückt vor", (t.property("pos"), t.property("falsch")), (1, False))
+        f.tasten("Return,Backspace"); gleich("Enter und Rücktaste ohne Wirkung", (t.property("pos"), t.property("fehler")), (1, 1))
+        f.tasten("Tab"); gleich("Tab: Lektionen", t.property("ansicht"), "lektionen")
+        f.tasten("Tab"); gleich("Tab: zurück an dieselbe Stelle", (t.property("ansicht"), t.property("pos")), ("ueben", 1))
+        n = 0
+        while t.property("ansicht") == "ueben" and n < 600:
+            f.tippe(t.property("soll")); n += 1
+        gleich("Runde fertig", t.property("ansicht"), "ergebnis"); warte(200)
+        a = auftraege("/tippen")
+        wahr("Stand gemerkt", a and a[-1][2]["de"]["weit"] == 1 and a[-1][2]["de"]["z"]["f"][2] > 5)
+        f.tasten("Return"); gleich("weiter: Lektion 2", (t.property("lektion"), t.property("ansicht")), (1, "ueben"))
+        # schlechte Runde: dieselbe Lektion noch einmal, ohne die Einzelzeichen
+        n = 0
+        while t.property("ansicht") == "ueben" and n < 900:
+            if n % 3 == 0: f.tippe("%")
+            else: f.tippe(t.property("soll"))
+            n += 1
+        gleich("nicht geschafft", t.property("ergebnis").toVariant()["geschafft"], False)
+        f.bild(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bilder", "tippen_ergebnis_%s.png" % ("hoch" if hoch else "quer")))
+        f.tasten("Return"); gleich("noch einmal Lektion 2, nur Wörter", (t.property("lektion"), len(t.property("zeilen").toVariant())), (1, 4))
+        # persisch mit den echten Tasten
+        f.tasten("Tab,Right,Right"); f.tasten("Return") if t.property("selS") == "fa" else None
+        gleich("persisch", (t.property("sprache"), t.property("lektion") < 11), ("fa", True))
+        n = 0
+        while t.property("ansicht") == "ueben" and n < 900:
+            z = t.property("soll"); f.tippe(" " if z == " " else taste[z]); n += 1
+        gleich("persische Runde ohne Fehler", (t.property("ansicht"), t.property("fehler")), ("ergebnis", 0))
+        # alle Lektionen: Zeilen vorhanden, tippbar, nicht breiter als die Seite
+        satz = f.folio.findChild(QObject, "satz"); eng = []; leer = []; fremd = set()
+        for s, anzahl in (("de", 17), ("fa", 19)):
+            for l in range(anzahl + 1):
+                for mal in range(3):
+                    ruf(t, "beginne", s, l)
+                    z = t.property("zeilen").toVariant()
+                    if len(z) < 4 or any(not x.strip() or "  " in x or x != x.strip() for x in z): leer.append((s, l, z))
+                    if s == "fa": fremd |= set("".join(z)) - set(taste) - {" ", "\u200c"}
+                    for i in range(len(z)):
+                        t.setProperty("nr", i)
+                        if satz.property("width") > b - 40: eng.append((s, l, z[i]))
+        gleich("alle Zeilen gefüllt", leer, []); gleich("alle Zeilen passen", eng, []); gleich("alles tippbar", fremd, set())
+        ruf(t, "beginne", "fa", 14)
+        t.setProperty("nr", 1); warte(50)
+        from PySide6.QtTest import QTest
+        for i in range(60):
+            if t.property("soll") == "\u200c": break
+            z = t.property("soll"); f.tippe(" " if z == " " else taste[z])
+        p0 = t.property("pos"); QTest.keyClick(f.v, " ", Qt.ShiftModifier); wahr("Umschalt+Leertaste: Halbabstand", t.property("pos") != p0 and not t.property("falsch"))
+        zu = f.v.rootObject().property("zu"); f.tasten("Ctrl+W"); wahr("Strg+W schließt", f.v.rootObject().property("zu") > zu)
+        f.zu()
+    attrappe.setze(**dict(normal, tippen={"sprache": "fa", "fa": {"lektion": 3, "weit": 3, "z": {}}}))
+    f = Fenster("tippen"); t = f.seite()
+    gleich("Stand geladen", (t.property("sprache"), t.property("lektion")), ("fa", 3)); f.zu()
+    attrappe.setze(tippen={})
+
+
+def nachschlagen(Fenster, attrappe, warte, normal, auftraege):
+    import os
+    from PySide6.QtCore import QObject, QPoint, Qt
+    from PySide6.QtTest import QTest
+    bilder = os.environ.get("FOLIO_BILDER")
+
+    def texte(f):
+        offen, aus = [f.v.rootObject()], []
+        while offen:
+            i = offen.pop()
+            if i.isVisible():
+                offen += i.childItems()
+                if i.metaObject().className().startswith("QQuickText") and i.property("lineCount"): aus.append(i)
+        return aus
+
+    def halte(f, x, y, ms=700):
+        QTest.mousePress(f.v, Qt.LeftButton, Qt.NoModifier, QPoint(x, y)); warte(ms)
+        QTest.mouseRelease(f.v, Qt.LeftButton, Qt.NoModifier, QPoint(x, y)); warte(350)
+
+    def tippe(f, name):
+        k = f.folio.findChild(QObject, name)
+        p = k.mapToScene(k.boundingRect().center()); f.tipp(int(p.x()), int(p.y()))
+
+    for b, h in ((1404, 1872), (1872, 1404)):
+        attrappe.setze(**normal)
+        f = Fenster("lexikon", b, h); l = f.seite(); n = f.seite("nachschlag")
+        f.tasten("text:gabe,Return"); warte(300); f.tasten("Down,Return"); warte(300)
+        gleich("Artikel offen", l.property("ansicht"), "artikel")
+        teil = l.property("teil")
+        # erste Zeile Fließtext suchen
+        text = next(t for t in texte(f) if len(t.property("text") or "") > 150)
+        p = text.mapToScene(text.boundingRect().topLeft())
+        x, y = int(p.x()) + 120, int(p.y()) + 26
+        halte(f, x, y, 200)
+        wahr("kurzer Tipp schlägt nicht nach", not n.property("offen"))
+        l.setProperty("teil", teil); f.tasten("Left"); warte(100)
+        halte(f, x, y)
+        wahr("langer Druck schlägt nach", n.property("offen"))
+        gleich("blättert dabei nicht", l.property("teil"), teil)
+        a = auftraege("/z/wort")
+        gleich("eine Anfrage", len(a), 1)
+        if a:
+            print("   Wort:", a[0][2]["wort"], "| am Anfang:", text.property("text")[:40])
+            wahr("Wort aus dem Text", a[0][2]["wort"] in text.property("text")[:60] and " " not in a[0][2]["wort"])
+        if bilder: f.bild(f"{bilder}/nach_{b}.png")
+        tippe(f, "wort-karte"); gleich("Karte angelegt", (len(auftraege("/z/wort/karte")), n.property("karte")), (1, "neu"))
+        tippe(f, "wort-karte"); gleich("nur einmal", len(auftraege("/z/wort/karte")), 1)
+        tippe(f, "wort-claude"); warte(500); wahr("Claude", n.property("claude").toVariant())
+        if bilder: f.bild(f"{bilder}/nach_claude_{b}.png")
+        tippe(f, "wort-karte"); gleich("Karte mit Claudes Bedeutung", auftraege("/z/wort/karte")[-1][2]["bedeutung"], "These, strittige Behauptung")
+        f.tasten("Ctrl+W"); wahr("Strg+W schließt nur die Karte", not n.property("offen") and l.property("ansicht") == "artikel")
+        halte(f, x, y); f.tipp(b // 2, 400 if y > 600 else h - 500 if h > 1500 else 700); wahr("Tipp daneben schließt", not n.property("offen"))
+        gleich("Artikel unverändert", (l.property("ansicht"), l.property("teil")), ("artikel", teil))
+        f.tasten("Escape"); gleich("Tasten gehen wieder an die Seite", l.property("ansicht"), "suche")
+        f.zu()
+
+    attrappe.setze(**normal)
+    f = Fenster("nachrichten", 1404, 1872); s = f.seite(); n = f.seite("nachschlag")
+    f.tasten("Return"); warte(400)
+    text = [t for t in texte(f) if "\u0600" < (t.property("text") or " ").strip("\u200e\u200f ")[:1] and t.property("lineHeight") > 20][-1]
+    p = text.mapToScene(text.boundingRect().topRight())
+    halte(f, int(p.x()) - 24, int(p.y()) + 26)
+    a = auftraege("/z/wort"); wahr("persisches Wort", a and a[0][2]["wort"][:1] > "\u0600")
+    if a: print("   Wort:", a[0][2]["wort"], "| Text:", text.property("text"))
+    if bilder: f.bild(f"{bilder}/nach_fa.png")
+    tippe(f, "wort-karte"); gleich("schon da", n.property("karte"), "da")
+    tippe(f, "wort-zu"); wahr("Kreuz schließt", not n.property("offen"))
+    f.zu()
+
+    attrappe.setze(**normal)
+    f = Fenster("post", 1404, 1872); f.tasten("Return"); warte(300); n = f.seite("nachschlag")
+    text = next(t for t in texte(f) if len(t.property("text") or "") > 80)
+    p = text.mapToScene(text.boundingRect().topLeft()); halte(f, int(p.x()) + 60, int(p.y()) + 26)
+    wahr("in der Mail", n.property("offen"))
+    wahr("Mail ohne Claude", not f.folio.findChild(QObject, "wort-claude").property("visible"))
+    f.zu()
+
+    attrappe.setze(**(normal | {"netz": False}))
+    f = Fenster("post", 1404, 1872); n = f.seite("nachschlag")
+    from PySide6.QtCore import QMetaObject, Q_ARG
+    QMetaObject.invokeMethod(n, "zeige", Qt.DirectConnection, *[Q_ARG("QVariant", v) for v in ("test", "", 300, 340)]); warte(300)
+    gleich("ohne Netz", n.property("lage"), "netz")
+    f.zu()
+    attrappe.setze(**(normal | {"fall": "voll"}))
+    f = Fenster("lexikon", 1404, 1872); n = f.seite("nachschlag")
+    QMetaObject.invokeMethod(n, "zeige", Qt.DirectConnection, *[Q_ARG("QVariant", v) for v in ("lang", "", 1500, 1540)]); warte(400)
+    if bilder: f.bild(f"{bilder}/nach_voll.png")
+    wahr("weicht nach oben aus", n.childItems()[0].y() < 100)
+    f.zu()

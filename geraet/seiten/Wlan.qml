@@ -105,6 +105,10 @@ FocusScope {
         titel: wl.name || "WLAN"
         lage: wl.satz !== "" && wl.lage === "" ? "fehler" : wl.lage === "laden" && wl.teile.length ? "wartet" : ""
         neben: wl.lage === "" ? wl.satz : ""
+        eingabe: wl.teile.some(function(t) { return t.art === "feld" }) ? function() {
+            if (!wl.teile[wl.stelle] || wl.teile[wl.stelle].art !== "feld") wl.stelle = wl.teile.findIndex(function(t) { return t.art === "feld" })
+            wl.richte()
+        } : null
         taten: [{ s: "rotate", n: "neu", aus: wl.lage === "laden" }]
         onTat: wl.lade()
     }

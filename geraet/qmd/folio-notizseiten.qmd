@@ -1,0 +1,75 @@
+VERSION 3.29.0.153
+
+; Seitenübersicht: nur Seiten mit Handschrift, Markierungen oder getipptem Text zeigen.
+; Nach filterAnnotatedPages.qmd von Mitchell Scott (https://github.com/rmitchellscott)
+; SPDX-License-Identifier: GPL-3.0-only
+; Geändert am 2026-12-23: Die beschriebenen Seiten nennt der Bote statt rm-librarian; kein Befehlsaufruf aus QML.
+AFFECT /qml/device/view/navigator/PagePicker.qml
+    TRAVERSE ?#root
+        LOCATE BEFORE ALL
+        INSERT {
+            property bool folioNurNotizen: false
+            property var folioNotizen: ({})      // Seitenzahl -> true
+
+            function folioSuche() {
+                const d = document;
+                if (!d) return;
+                const x = new XMLHttpRequest();
+                x.onreadystatechange = function() {
+                    if (x.readyState !== XMLHttpRequest.DONE || x.status !== 200 || root.document !== d) return;
+                    const da = {}, seiten = {};
+                    for (const s of JSON.parse(x.responseText)) da[s] = true;
+                    for (let i = 0; i < d.pageCount; i++) if (da[d.idForPage(i)]) seiten[i] = true;
+                    root.folioNotizen = seiten;
+                };
+                x.open("GET", "http://127.0.0.1:8877/notizseiten?id=" + d.id);
+                x.send();
+            }
+
+            onDocumentChanged: {
+                folioNotizen = ({});
+                folioNurNotizen = false;
+            }
+        }
+
+        REBUILD onVisibleChanged
+            LOCATE BEFORE { contentDropdown.hide(); }
+            INSERT {
+                if (visible) folioSuche();
+            }
+        END REBUILD
+
+        REBUILD model
+            LOCATE BEFORE ALL
+            INSERT { ( }
+            LOCATE AFTER ALL
+            INSERT {
+                || []).filter(function(i) {
+                    if (!root.folioNurNotizen) return true;
+                    if (i === root.currentPage && root.documentView && typeof root.documentView.hasEmptyScene === "function")
+                        return !root.documentView.hasEmptyScene();
+                    return !!root.folioNotizen[i];
+                })
+            }
+        END REBUILD
+
+        TRAVERSE Rectangle#contentHeader
+            LOCATE AFTER IconButton#toc_goToPageMouseArea
+            INSERT {
+                IconButton {
+                    id: folioNotizKnopf
+                    anchors.left: toc_goToPageMouseArea.right
+                    anchors.leftMargin: Values.designGridVerticalGutter
+                    visible: !root.selecting && !!root.document && root.document.fileType !== Document.Notebook
+                    iconSource: "qrc:/ark/icons/note"
+                    wrapMode: Text.NoWrap
+                    title: "Notizen"
+                    inverted: root.folioNurNotizen
+                    background.color: root.folioNurNotizen ? backgroundColor : "transparent"
+                    width: implicitWidth + padding
+                    onClicked: root.folioNurNotizen = !root.folioNurNotizen
+                }
+            }
+        END TRAVERSE
+    END TRAVERSE
+END AFFECT

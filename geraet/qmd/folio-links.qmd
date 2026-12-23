@@ -1,0 +1,37 @@
+VERSION 3.29.0.153
+
+; Links in PDFs: ein Tipp knapp daneben trifft auch.
+; Mitchell Scott (https://github.com/rmitchellscott)
+; SPDX-License-Identifier: GPL-3.0-only
+; Unverändert übernommen aus xovi-qmd-extensions (3.29/link-touch-targets.qmd), hier im Klartext.
+; Modified: 2026-10-26T17:54:02Z
+
+AFFECT /qml/device/view/documentview/SceneViewGestures.qml
+    TRAVERSE TouchArea#touchArea > TouchAreaClickFilter#touchClick
+        LOCATE BEFORE ALL
+        INSERT {
+            readonly property real linkSearchStep: touchArea.pixelsPerCm * 0.1
+            readonly property real linkSearchRadius: touchArea.pixelsPerCm * 0.4
+            readonly property int linkSearchDirections: 8
+
+            function linkNear(pos) {
+                const exactLink = controller.linkAt(tileManager.viewToScene(pos));
+                if (exactLink.valid) { return exactLink; }
+                for (let radius = linkSearchStep; radius <= linkSearchRadius; radius += linkSearchStep) {
+                    for (let direction = 0; direction < linkSearchDirections; ++direction) {
+                        const angle = 2 * Math.PI * direction / linkSearchDirections;
+                        const probe = Qt.point(pos.x + radius * Math.cos(angle), pos.y + radius * Math.sin(angle));
+                        const nearbyLink = controller.linkAt(tileManager.viewToScene(probe));
+                        if (nearbyLink.valid) { return nearbyLink; }
+                    }
+                }
+                return exactLink;
+            }
+        }
+        REBUILD onPress
+            LOCATE BEFORE ALL
+            REPLACE { controller.linkAt(tileManager.viewToScene(pos)) } WITH { linkNear(pos) }
+        END REBUILD
+    END TRAVERSE
+END AFFECT
+

@@ -4,12 +4,13 @@ FocusScope {
     id: cl
     required property Stil stil
     required property Netz netz
+    required property Persisch persisch
     property bool aktiv: false
     signal schliessen()
     signal zurueck(string ziel)
 
     property string herkunft: ""           // Bereich, aus dem die Beilage kam: Esc führt einmal dorthin
-    property string ansicht: "gespraech"   // "gespraech" | "dokumente"
+    property string ansicht: "gespraech"   // "gespraech" | "dokumente" | "archiv"
     property var verlauf: []
     property bool denkt: false
     property bool zu: false
@@ -28,16 +29,27 @@ FocusScope {
     property int wahl: 0                   // 0 Haken, 1 Kreuz
     property string offene: ""             // jüngste offene Änderung
 
+    property var fruehere: []              // [{ id, titel, zeile, zeit }]: frühere Gespräche
+    property string archivLage: ""
+    property string archivSatz: ""
+    property int archivSel: 0
+    property var weggelegt: ({})           // id -> true: eben gelöscht, bis zum Verlassen zurückzuholen
+    property int archivLauf: 0
+
     onAktivChanged: {
         if (!aktiv) return
+        if (ansicht === "archiv" && archivLage !== "") ladeArchiv("")
         lade()
         if (ansicht === "dokumente" && dokLage !== "") waehleDokument()
     }
     Component.onCompleted: if (aktiv) lade()
 
-    Timer { interval: 2000; repeat: true; running: cl.aktiv && cl.denkt; onTriggered: cl.lade() }
+    property bool unterwegs: false         // die Frage ist noch nicht angekommen, ein großes PDF braucht etwas
+
+    Timer { interval: 2000; repeat: true; running: cl.aktiv && cl.denkt && !cl.unterwegs; onTriggered: cl.lade() }
 
     function lade() {
+        if (unterwegs) return
         if (!hat) lage = "laden"
         netz.lade("claude", bild, function(o, b) { bild = b; setze(o) }, function(l, s) {
             lage = l
@@ -78,8 +90,10 @@ FocusScope {
         verlauf = alt.concat([{ wer: "ich", text: t }, { wer: "claude", text: "…" }])
         bild = "x"                         // nicht noch einmal den alten Vorrat zeigen
         denkt = true
+        unterwegs = true
         lage = ""
         netz.sende("/claude/frage", { text: t, dokument: dabei ? dabei.id : null }, function(s, o) {
+            unterwegs = false
             if (s === 200 || s === 202) return
             denkt = false
             verlauf = alt
@@ -87,7 +101,7 @@ FocusScope {
             satz = o && o.fehler ? o.fehler : ""
             if (feld.text === "") { feld.text = t; feld.cursorPosition = t.length }
             if (s === 409) lade()
-        }, 120000)
+        }, 400000)
         return true
     }
     function entscheide(id, ja) {
@@ -102,6 +116,45 @@ FocusScope {
     function leere() {
         beilage = null
         netz.sende("/z/claude/neu", {}, function(s, o) { bild = "x"; lade() })
+    }
+    function zumArchiv() { weggelegt = ({}); fruehere = []; archivSel = 0; ansicht = "archiv"; ladeArchiv("") }
+    function ladeArchiv(w) {
+        const nr = ++archivLauf
+        archivLage = "laden"
+        netz.hole("/z/claude/archiv" + (w ? "?suche=" + encodeURIComponent(w) : ""), function(s, o) {
+            if (nr !== archivLauf) return
+            if (s === 200 && o) {
+                fruehere = o.gespraeche || []
+                archivSel = 0
+                archivLage = ""
+            } else { archivLage = s === 0 || s === 503 ? "netz" : "fehler"; archivSatz = o && o.fehler ? o.fehler : "" }
+        })
+    }
+    function oeffne(i) {
+        const g = fruehere[i]
+        if (!g || archivLage === "laden" || weggelegt[g.id]) return
+        archivLage = "laden"
+        netz.sende("/z/claude/oeffnen", { id: g.id }, function(s, o) {
+            if (s !== 200) { archivLage = s === 0 || s === 503 ? "netz" : "fehler"; archivSatz = o && o.fehler ? o.fehler : ""; return }
+            archivLage = ""
+            beilage = null
+            bild = "x"
+            if (ansicht === "archiv") ansicht = "gespraech"
+            lade()
+        })
+    }
+    // Der Papierkorb in der Zeile legt weg, derselbe Knopf holt zurück
+    function legeWeg(i) {
+        const g = fruehere[i]
+        if (!g) return
+        const zurueck = !!weggelegt[g.id]
+        archivSel = i
+        netz.sende("/z/claude/weglegen", { id: g.id, zurueck: zurueck }, function(s, o) {
+            if (s !== 200) { archivLage = s === 0 || s === 503 ? "netz" : "fehler"; archivSatz = o && o.fehler ? o.fehler : ""; return }
+            const n = Object.assign({}, weggelegt)
+            if (zurueck) delete n[g.id]; else n[g.id] = true
+            weggelegt = n
+        })
     }
     function waehleDokument() {
         ansicht = "dokumente"
@@ -150,10 +203,11 @@ FocusScope {
         Kopf {
             stil: cl.stil
             titel: "Claude"
-            neben: cl.lage === "fehler" && cl.satz ? cl.satz : (cl.dabei ? cl.dabei.name : "") + (cl.dabei && cl.frei >= 0 && !cl.zu ? "  ·  " : "") + (cl.frei >= 0 && !cl.zu ? cl.frei + " min" : "")
+            eingabe: cl.zu ? null : function() { cl.fokus = "eingabe"; feld.forceActiveFocus() }
+            neben: cl.persisch.satz ? cl.persisch.satz : cl.lage === "fehler" && cl.satz ? cl.satz : (cl.dabei ? cl.dabei.name : "") + (cl.dabei && cl.frei >= 0 && !cl.zu ? "  ·  " : "") + (cl.frei >= 0 && !cl.zu ? cl.frei + " min" : "")
             lage: cl.lage === "laden" ? (cl.hat ? "" : "wartet") : cl.lage === "einrichten" ? "" : cl.lage
-            taten: [{ s: "document", n: "dok" }, { s: "plus", n: "neu", aus: cl.verlauf.length === 0 }]
-            onTat: function(n) { if (n === "dok") cl.waehleDokument(); else cl.leere() }
+            taten: [{ s: "document", n: "dok" }, { s: "list", n: "archiv", aus: cl.denkt }, { s: "plus", n: "neu", aus: cl.verlauf.length === 0 }]
+            onTat: function(n) { if (n === "dok") cl.waehleDokument(); else if (n === "archiv") cl.zumArchiv(); else cl.leere() }
         }
         Blatt {
             id: blatt
@@ -277,7 +331,7 @@ FocusScope {
             width: parent.width - 2 * stil.rand
             visible: cl.lage !== "einrichten"
             height: cl.zu ? 96 : Math.max(96, rahmen.height + 44)
-            y: parent.height - height - 24
+            y: parent.height - height - 24 - (spicker.visible ? spicker.height + 20 : 0)
             Rectangle { width: parent.width; height: stil.linie; color: "black" }
             Row {
                 visible: cl.zu
@@ -297,7 +351,7 @@ FocusScope {
                 visible: !cl.zu
                 readonly property int zh: Math.max(30, Math.round(feld.cursorRectangle.height))
                 y: 24
-                width: parent.width - 100
+                width: parent.width - 280
                 height: Math.min(6, Math.max(1, feld.lineCount)) * zh
                 clip: true
                 Zeichenart { id: art; anchors.fill: parent }
@@ -314,12 +368,14 @@ FocusScope {
                     onTextChanged: art.tippt()
                     Keys.onPressed: function(ev) {
                         const k = stil.taste(ev)
+                        if (cl.persisch.taste(ev, feld)) { ev.accepted = true; return }
                         if (k === Qt.Key_Return || k === Qt.Key_Enter) {
                             if (ev.modifiers & Qt.ShiftModifier) feld.insert(feld.cursorPosition, "\n")
                             else if (cl.frage(feld.text)) feld.text = ""
                             ev.accepted = true
                         } else if (k === Qt.Key_Tab || k === Qt.Key_Backtab) { cl.tab(); ev.accepted = true }
                         else if (k === Qt.Key_D && stil.strg(ev)) { cl.waehleDokument(); ev.accepted = true }
+                        else if (k === Qt.Key_F && stil.strg(ev)) { if (!cl.denkt) cl.zumArchiv(); ev.accepted = true }
                         else if (k === Qt.Key_PageUp) { blatt.zurueck(); ev.accepted = true }
                         else if (k === Qt.Key_PageDown) { blatt.vor(); ev.accepted = true }
                         else if (k === Qt.Key_Up && feld.cursorRectangle.y < 4) { blatt.zurueck(); ev.accepted = true }
@@ -337,12 +393,31 @@ FocusScope {
                 enabled: !cl.denkt
                 onGetippt: if (cl.frage(feld.text)) feld.text = ""
             }
+            Persischknoepfe {
+                visible: !cl.zu
+                anchors.right: parent.right
+                anchors.rightMargin: 68
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 4
+                persisch: cl.persisch
+                feld: feld
+            }
             MouseArea {
                 visible: !cl.zu
-                width: parent.width - 100; height: parent.height
+                width: parent.width - 280; height: parent.height
                 onClicked: { cl.fokus = "eingabe"; feld.forceActiveFocus() }
                 z: -1
             }
+        }
+        Tastatur {
+            id: spicker
+            visible: cl.persisch.spicker && !cl.zu && unten.visible
+            stil: cl.stil
+            width: Math.min(1240, parent.width - 2 * stil.rand)
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 16
+            onGetippt: function(z) { cl.fokus = "eingabe"; feld.forceActiveFocus(); cl.persisch.setzeEin(feld, z) }
         }
     }
 
@@ -374,8 +449,12 @@ FocusScope {
         sourceComponent: FocusScope {
             id: dv
             focus: true
-            readonly property int je: Math.max(1, Math.floor((height - stil.kopf - stil.fuss) / 104))
-            readonly property var alle: [{ id: "", name: "" }].concat(cl.dokumente)
+            readonly property int je: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss) / 104))
+            readonly property var alle: {
+                const w = suchzeile.text.toLowerCase().split(/\s+/).filter(function(x) { return x !== "" })
+                if (!w.length) return [{ id: "", name: "ohne Text" }].concat(cl.dokumente)
+                return cl.dokumente.filter(function(d) { const t = (d.name + " " + d.ordner).toLowerCase(); return w.every(function(x) { return t.indexOf(x) >= 0 }) })
+            }
             readonly property int seite: Math.floor(cl.dokSel / je)
             readonly property int seiten: Math.ceil(alle.length / je)
             function nimm(i) {
@@ -383,25 +462,40 @@ FocusScope {
                 if (!d) return
                 cl.beilage = null
                 cl.dokument = d.id ? { id: d.id, name: d.name } : null
+                if (d.art === "pdf") netz.sende("/claude/bereit", { dokument: d.id })
                 cl.ansicht = "gespraech"
             }
             function geh(n) { cl.dokSel = Math.max(0, Math.min(alle.length - 1, cl.dokSel + n)) }
-            Keys.onPressed: function(ev) {
-                ev.accepted = true
-                switch (stil.taste(ev)) {
-                case Qt.Key_Escape: case Qt.Key_Backspace: cl.ansicht = "gespraech"; break
-                case Qt.Key_Down: case Qt.Key_Tab: geh(1); break
-                case Qt.Key_Up: case Qt.Key_Backtab: geh(-1); break
-                case Qt.Key_Left: case Qt.Key_PageUp: geh(-je); break
-                case Qt.Key_Right: case Qt.Key_PageDown: geh(je); break
-                case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: nimm(cl.dokSel); break
-                default: ev.accepted = false
+            function lenke(ev) {
+                switch (ev.key) {
+                case Qt.Key_Down: case Qt.Key_Tab: geh(1); return true
+                case Qt.Key_Up: case Qt.Key_Backtab: geh(-1); return true
+                case Qt.Key_Left: case Qt.Key_PageUp: geh(-je); return true
+                case Qt.Key_Right: case Qt.Key_PageDown: geh(je); return true
                 }
+                return false
+            }
+            Keys.onPressed: function(ev) {
+                const k = stil.taste(ev)
+                ev.accepted = true
+                if (k === Qt.Key_Escape || k === Qt.Key_Backspace) cl.ansicht = "gespraech"
+                else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) nimm(cl.dokSel)
+                else ev.accepted = lenke(ev) || suchzeile.nimm(ev)
+            }
+            Suchzeile {
+                id: suchzeile
+                stil: cl.stil
+                persisch: cl.persisch
+                lenke: dv.lenke
+                onTextChanged: cl.dokSel = 0
+                onLos: dv.nimm(cl.dokSel)
+                onZu: { if (leer) cl.ansicht = "gespraech"; else { text = ""; dv.forceActiveFocus() } }
             }
             Kopf {
                 stil: cl.stil
                 symbol: "document"
                 titel: cl.dabei ? cl.dabei.name : "Claude"
+                eingabe: suchzeile.fasse
                 lage: cl.dokLage === "laden" ? "wartet" : cl.dokLage
                 taten: [{ s: "arrow_left", n: "zu" }, { s: "chevron_left", n: "vor", aus: dv.seite === 0 }, { s: "chevron_right", n: "nach", aus: dv.seite >= dv.seiten - 1 }]
                 onTat: function(n) {
@@ -412,9 +506,9 @@ FocusScope {
             }
             Item {
                 id: liste
-                y: stil.kopf
+                y: stil.kopf + 88
                 width: parent.width
-                height: parent.height - stil.kopf - stil.fuss
+                height: parent.height - y - stil.fuss
                 readonly property int reihe: 104
                 Repeater {
                     model: dv.alle.slice(dv.seite * dv.je, dv.seite * dv.je + dv.je)
@@ -430,7 +524,7 @@ FocusScope {
                         Image {
                             x: stil.rand
                             anchors.verticalCenter: parent.verticalCenter
-                            source: "qrc:/ark/icons/" + (zeile.modelData.id ? "notebook" : "x")
+                            source: "qrc:/ark/icons/" + (!zeile.modelData.id ? "x" : zeile.modelData.art === "pdf" ? "file_pdf" : "notebook")
                             sourceSize.width: 40; sourceSize.height: 40
                         }
                         Text {
@@ -471,6 +565,140 @@ FocusScope {
                 verticalAlignment: Text.AlignVCenter
                 visible: dv.seiten > 1
                 text: (dv.seite + 1) + " / " + dv.seiten
+                color: stil.grau
+                font.family: stil.sans; font.pixelSize: stil.klein
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Frühere Gespräche
+    Loader {
+        anchors.fill: parent
+        active: cl.ansicht === "archiv"
+        focus: active
+        sourceComponent: FocusScope {
+            id: av
+            focus: true
+            readonly property int je: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss) / 112))
+            readonly property int seite: Math.floor(cl.archivSel / je)
+            readonly property int seiten: Math.max(1, Math.ceil(cl.fruehere.length / je))
+            property string gesucht: ""
+            function geh(n) { cl.archivSel = Math.max(0, Math.min(cl.fruehere.length - 1, cl.archivSel + n)) }
+            function suche() { gleich.stop(); const w = feld.text.trim(); if (w !== gesucht) { gesucht = w; cl.ladeArchiv(w) } }
+            function lenke(ev) {
+                switch (ev.key) {
+                case Qt.Key_Down: case Qt.Key_Tab: geh(1); return true
+                case Qt.Key_Up: case Qt.Key_Backtab: geh(-1); return true
+                case Qt.Key_PageUp: geh(-je); return true
+                case Qt.Key_PageDown: geh(je); return true
+                }
+                return false
+            }
+            Timer { id: gleich; interval: 600; onTriggered: av.suche() }
+            Keys.onPressed: function(ev) {
+                const k = stil.taste(ev)
+                ev.accepted = true
+                if (k === Qt.Key_Escape) cl.ansicht = "gespraech"
+                else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_Space) cl.oeffne(cl.archivSel)
+                else if (k === Qt.Key_Backspace || k === Qt.Key_Delete) cl.legeWeg(cl.archivSel)
+                else if (k === Qt.Key_Left) geh(-je)
+                else if (k === Qt.Key_Right) geh(je)
+                else ev.accepted = lenke(ev) || feld.nimm(ev)
+            }
+            Kopf {
+                stil: cl.stil
+                titel: "Frühere Gespräche"
+                eingabe: feld.fasse
+                neben: cl.archivLage === "fehler" ? cl.archivSatz : ""
+                lage: cl.archivLage === "laden" ? "wartet" : cl.archivLage
+                taten: [{ s: "arrow_left", n: "zu" }, { s: "chevron_left", n: "vor", aus: av.seite === 0 }, { s: "chevron_right", n: "nach", aus: av.seite >= av.seiten - 1 }]
+                onTat: function(n) {
+                    if (n === "vor") av.geh(-av.je)
+                    else if (n === "nach") av.geh(av.je)
+                    else cl.ansicht = "gespraech"
+                }
+            }
+            Suchzeile {
+                id: feld
+                stil: cl.stil
+                persisch: cl.persisch
+                lenke: av.lenke
+                onTextChanged: gleich.restart()
+                onLos: { if (text.trim() !== av.gesucht) av.suche(); else cl.oeffne(cl.archivSel) }
+                onZu: { if (leer) cl.ansicht = "gespraech"; else { text = ""; av.suche(); av.forceActiveFocus() } }
+            }
+            Repeater {
+                model: cl.fruehere.slice(av.seite * av.je, (av.seite + 1) * av.je)
+                Item {
+                    id: eintrag
+                    required property var modelData
+                    required property int index
+                    readonly property int nr: av.seite * av.je + index
+                    readonly property bool fort: !!cl.weggelegt[modelData.id]
+                    y: stil.kopf + 88 + index * 112
+                    width: av.width
+                    height: 112
+                    Rectangle { visible: cl.archivSel === eintrag.nr; x: stil.rand - 28; y: 22; width: 6; height: parent.height - 44; color: "black" }
+                    MouseArea { anchors.fill: parent; onClicked: cl.oeffne(eintrag.nr) }
+                    Text {
+                        x: stil.rand; y: 14
+                        width: parent.width - 2 * stil.rand - 240
+                        text: eintrag.modelData.titel
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        horizontalAlignment: Text.AlignLeft
+                        color: eintrag.fort ? stil.grau : "black"
+                        font.strikeout: eintrag.fort
+                        font.family: stil.schrift(text, stil.sans)
+                        font.pixelSize: 32
+                    }
+                    Text {
+                        x: stil.rand; y: 62
+                        width: parent.width - 2 * stil.rand - 240
+                        text: eintrag.modelData.zeile
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        horizontalAlignment: Text.AlignLeft
+                        color: stil.grau
+                        font.family: stil.schrift(text, stil.sans)
+                        font.pixelSize: stil.klein
+                    }
+                    Text {
+                        anchors.right: knopf.left
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: stil.wann(eintrag.modelData.zeit)
+                        color: stil.grau
+                        font.family: stil.sans; font.pixelSize: stil.klein
+                    }
+                    Knopf {
+                        id: knopf
+                        anchors.right: parent.right
+                        anchors.rightMargin: stil.rand - 20
+                        anchors.verticalCenter: parent.verticalCenter
+                        mass: 40
+                        symbol: eintrag.fort ? "restore" : "trashcan"
+                        onGetippt: cl.legeWeg(eintrag.nr)
+                    }
+                    Rectangle { x: stil.rand; y: parent.height - 2; width: parent.width - 2 * stil.rand; height: stil.linie; color: stil.grau }
+                }
+            }
+            Zustand {
+                stil: cl.stil
+                anchors.fill: parent
+                lage: cl.fruehere.length ? "" : cl.archivLage === "" ? "nichts" : cl.archivLage
+                satz: lage === "nichts" ? "Kein Gespräch" : cl.archivSatz
+            }
+            Text {
+                anchors.right: parent.right
+                anchors.rightMargin: stil.rand
+                y: parent.height - stil.fuss
+                height: stil.fuss
+                verticalAlignment: Text.AlignVCenter
+                visible: av.seiten > 1
+                text: (av.seite + 1) + " / " + av.seiten
                 color: stil.grau
                 font.family: stil.sans; font.pixelSize: stil.klein
             }

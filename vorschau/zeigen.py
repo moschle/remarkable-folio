@@ -4,7 +4,7 @@
     python3 zeigen.py <seite> [breite hoehe] [--hoch] [--fall voll] [--ohne-netz] [--ohne-vorrat]
                       [--claude zu] [--tasten "Down,Return,text:Hallo,Ctrl+Return"]   -> bild_<seite>.png
     python3 zeigen.py alle       alle Zustände quer und hochkant nach bilder/
-    python3 zeigen.py pruefen    Tastaturbedienung mit QTest
+    python3 zeigen.py pruefen [quer|hoch|rest|tippen]    Tastaturbedienung mit QTest
 """
 import os, sys, glob, time, faulthandler
 if os.environ.get("FOLIO_FRIST"): faulthandler.dump_traceback_later(int(os.environ["FOLIO_FRIST"]), exit=True)
@@ -108,6 +108,7 @@ class Fenster:
 ZUSTAENDE = [
     ("kalender", "kalender", {}, ""),
     ("kalender_gewaehlt", "kalender", {}, "Down,Down"),
+    ("kalender_monat", "kalender", {"fall": "voll"}, "M"),
     ("kalender_termin", "kalender", {}, "Down,Return"),
     ("kalender_neu", "kalender", {}, "n,text:Zahnarzt,Tab,Right,Tab,text:930,Tab,text:1015,Tab,Right"),
     ("kalender_voll", "kalender", {"fall": "voll"}, ""),
@@ -151,11 +152,39 @@ ZUSTAENDE = [
     ("lexikon_artikel", "lexikon", {}, "text:gabe,Return,Down,Return"),
     ("lexikon_artikel_teil2", "lexikon", {}, "text:gabe,Return,Down,Return,Right"),
     ("lexikon_inhalt", "lexikon", {}, "text:gabe,Return,Down,Return,i,Down"),
+    ("lexikon_spicker", "lexikon", {}, "Ctrl+Space,text:o"),
+    ("claude_spicker", "claude", {}, "Ctrl+Space,text:sghl"),
+    ("post_neu_spicker", "post", {}, "n,text:a@b.example,Return,Return,Ctrl+Space,text:sghl"),
+    ("nachrichten", "nachrichten", {}, ""),
+    ("nachrichten_chat", "nachrichten", {}, "Return"),
+    ("nachrichten_spicker", "nachrichten", {}, "Return,Ctrl+Space,text:sghl"),
+    ("nachrichten_umschrift", "nachrichten", {}, "Return,text:delam barat tang shode"),
+    ("nachrichten_suche", "nachrichten", {}, "text:a"),
+    ("post_suche", "post", {}, "Ctrl+F,text:noten,Return"),
+    ("post_waehlen", "post", {}, "X,Down,X"),
+    ("post_alle", "post", {}, "Ctrl+F,text:noten,Return,Return,Shift+A,text:Ja"),
+    ("post_weiter", "post", {}, "Ctrl+F,text:noten,Return,Return,W"),
+    ("claude_archiv", "claude", {}, "Ctrl+F"),
+    ("kalender_suche", "kalender", {}, "S,text:chor,Return"),
+    ("finger_claude", "claude", {"finger": 500}, ""),
+    ("finger_nachrichten", "nachrichten", {"finger": 500}, "Return"),
+    ("finger_post_neu", "post", {"finger": 500}, "N"),
+    ("finger_kalender_neu", "kalender", {"finger": 500}, "n"),
+    ("finger_fachtexte", "fachtexte", {"finger": 0}, ""),
+    ("finger_lexikon", "lexikon", {"finger": 500}, ""),
+    ("nachrichten_leer", "nachrichten", {"fall": "leer"}, ""),
+    ("nachrichten_nicht_eingerichtet", "nachrichten", {"fall": "einrichten", "vorrat": False}, ""),
+    ("tippen", "tippen", {}, ""),
+    ("tippen_lektionen", "tippen", {"tippen": {"de": {"lektion": 6, "weit": 6, "z": {}}, "fa": {"lektion": 2, "weit": 2, "z": {}}}}, "Tab"),
     ("anki", "anki", {}, ""),
     ("anki_karte", "anki", {}, "Return"),
     ("anki_karte_offen", "anki", {}, "Return,Space"),
     ("anki_karte2_offen", "anki", {}, "Return,Space,3,Space"),
     ("anki_karte5_offen", "anki", {}, "Return,Space,3,Space,3,Space,3,Space,3,Space"),
+    ("anki_formel_offen", "anki", {}, "Return,Space,3,Space,3,Space,3,Space,3,Space,3,Space"),
+    ("anki_verdeckt", "anki", {}, "Return,Space,3,Space,3,Space,3,Space,3,Space,3,Space,3"),
+    ("anki_verdeckt_offen", "anki", {}, "Return,Space,3,Space,3,Space,3,Space,3,Space,3,Space,3,Space"),
+    ("anki_reich_offen", "anki", {}, "Return,Space,3,Space,3,Space,3,Space,3,Space,3,Space,3,Space,3,Space"),
     ("anki_fertig", "anki", {}, "Down,Down,Down,Return"),
     ("anki_leer", "anki", {"fall": "leer"}, ""),
     ("anki_ohne_netz", "anki", {"netz": False}, "Return,Space"),
@@ -164,8 +193,13 @@ ZUSTAENDE = [
 
 
 def zeige(name, seite, lage, tasten, hoch, ziel):
+    lage = dict(lage)
+    finger = lage.pop("finger", None)       # ohne Type Folio; Zahl: Höhe der Bildschirmtastatur
     attrappe.setze(**dict({"fall": "normal", "netz": True, "vorrat": True, "claude": "normal"}, **lage))
     f = Fenster(seite, 1404 if hoch else 1872, 1872 if hoch else 1404)
+    if finger is not None:
+        f.folio.setProperty("typeFolio", False)
+        f.folio.setProperty("tastatur", finger)
     for t in tasten.split(","):
         if t.startswith("@"):
             # Symbolknopf der Titelzeile über die Seite auslösen (Fingertipp)
@@ -204,7 +238,7 @@ def haupt():
         alle(a[1:])
     elif a[0] == "pruefen":
         import pruefen
-        return pruefen.laufe(Fenster, attrappe, warte, MELDUNGEN)
+        return pruefen.laufe(Fenster, attrappe, warte, MELDUNGEN, a[1] if len(a) > 1 else "")
     else:
         seite = a[0]
         hoch = "--hoch" in a

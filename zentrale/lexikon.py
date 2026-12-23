@@ -15,6 +15,7 @@ from aiohttp import web
 from bs4 import BeautifulSoup
 
 from app import Fehler
+from persisch import ARABISCH, PERSISCH, eben
 from rm import rtl
 
 log = logging.getLogger("zentrale.lexikon")
@@ -23,8 +24,9 @@ KOPF = {"User-Agent": "Mozilla/5.0 (compatible; Lexikonseite; private use)", "Ac
 TAG = 24 * 3600
 LISTE_ALT, ARTIKEL_ALT = 30 * TAG, 60 * TAG
 QUELLEN = {"dwds": "DWDS", "docupedia": "Docupedia-Zeitgeschichte", "sep": "Stanford Encyclopedia of Philosophy",
-           "oea": "Open Encyclopedia of Anthropology", "wiki": "Wikipedia"}
-SPRACHE = {"dwds": "de", "docupedia": "de", "sep": "en", "oea": "en", "wiki": "de"}
+           "oea": "Open Encyclopedia of Anthropology", "wiki": "Wikipedia",
+           "fa": "Wiktionary, Persisch", "fade": "Wiktionary, Persisch", "fac": "Claude, Persisch"}
+SPRACHE = {"dwds": "de", "docupedia": "de", "sep": "en", "oea": "en", "wiki": "de", "fa": "fa", "fade": "fa", "fac": "fa"}
 SEP, OEA, DOCU, DWDS, WIKI = ("https://plato.stanford.edu", "https://www.anthroencyclopedia.com", "https://docupedia.de",
                               "https://www.dwds.de", "https://de.wikipedia.org")
 
@@ -254,7 +256,8 @@ LISTEN = {"sep": (SEP + "/contents.html", titel_sep), "oea": (OEA + "/sitemap.xm
 
 
 class Lexikon:
-    def __init__(self, daten: Path):
+    def __init__(self, daten: Path, persisch=None):
+        self.persisch = persisch
         self.ordner = daten / "lexikon"
         self.ordner.mkdir(parents=True, exist_ok=True)
         self.sperren = {}
@@ -328,6 +331,15 @@ class Lexikon:
 
     async def suche(self, frage):
         frage = " ".join(frage.split())[:100]
+        persisch = []
+        if self.persisch:
+            persisch = await asyncio.to_thread(self.persisch.buch.suche, frage)
+            # Was im Wörterbuch fehlt (Umgangssprache, gebeugte Formen, viele deutsche Wörter), stellt Claude auf Antippen zusammen
+            if len(frage.split()) <= 3 and not any(eben(t["titel"]) == eben(frage) for t in persisch):
+                persisch.append({"id": "fac:" + frage, "titel": frage, "zusatz": ""})
+            persisch = [t | {"quelle": QUELLEN[t["id"].split(":")[0]]} for t in persisch]
+        if ARABISCH.search(frage):
+            return {"treffer": persisch, "fehler": []}
         aufgaben = {"dwds": self.dwds(frage), "wiki": self.wiki(frage), **{q: self.titel(q) for q in LISTEN}}
         roh = dict(zip(aufgaben, await asyncio.gather(*aufgaben.values(), return_exceptions=True)))
         fehler = [QUELLEN[q] for q, r in roh.items() if isinstance(r, BaseException)]
@@ -351,8 +363,9 @@ class Lexikon:
         fach = [t for *_, t in sorted(fach, key=lambda t: t[0])]
         alle = (roh["dwds"] if isinstance(roh["dwds"], list) else []) + fach
         if not fach:
-            alle += wiki  # nur als Rückfall
-        return {"treffer": [t | {"quelle": QUELLEN[t["id"].split(":")[0]]} for t in alle], "fehler": fehler}
+            alle += [t for t in persisch if not t["id"].startswith("fac:")] + wiki  # Wikipedia nur als Rückfall
+            persisch = [t for t in persisch if t["id"].startswith("fac:")]
+        return {"treffer": [t | {"quelle": QUELLEN[t["id"].split(":")[0]]} for t in alle] + persisch, "fehler": fehler}
 
     def zuletzt(self):
         dateien = sorted(self.ordner.glob("artikel-*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
@@ -361,6 +374,8 @@ class Lexikon:
 
     async def artikel(self, aid):
         quelle, _, name = str(aid).partition(":")
+        if quelle in ("fa", "fade", "fac") and self.persisch:
+            return await self.wort(aid, quelle, name)
         name, _, nummer = name.partition("#") if quelle == "dwds" else (name, "", "")      # Bank#1, Bank#2
         verboten = r"[\x00-\x1f#\\]" if quelle == "wiki" else r"[\x00-\x1f?#\\]|\.\."
         if quelle not in LESER or not name or len(name) > 200 or re.search(verboten, name) or not re.fullmatch(r"\d*", nummer):
@@ -396,6 +411,17 @@ class Lexikon:
         self.lege(datei, o)
         return o
 
+    async def wort(self, aid, quelle, name):
+        if not name or len(name) > 100:
+            raise Fehler(400, "Diesen Artikel gibt es nicht.")
+        datei = f"artikel-{hashlib.sha256(aid.encode()).hexdigest()[:24]}.json"
+        o = self.lies(datei) if quelle == "fac" else None
+        if not o:
+            o = await self.persisch.nachschlagen(name) if quelle == "fac" else await asyncio.to_thread(self.persisch.buch.artikel, quelle, name)
+            o |= {"id": aid, "quelle": QUELLEN[quelle], "sprache": SPRACHE[quelle]}
+        self.lege(datei, o)  # auch für "zuletzt gelesen"
+        return o
+
     async def als_dokument(self, aid):
         """Artikel für die Frage an Claude: ein Kapitel je Seite."""
         a = await self.artikel(aid)
@@ -405,7 +431,7 @@ class Lexikon:
 
 
 def einrichten(app, optionen, daten):
-    lex = app[LEXIKON] = Lexikon(daten)
+    lex = app[LEXIKON] = Lexikon(daten, app.get(PERSISCH))
 
     async def suche(request):
         q = request.query.get("q", "").strip()

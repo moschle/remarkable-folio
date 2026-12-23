@@ -26,11 +26,14 @@ GET  /stand                   {"netz": bool, "wartet": n}
 GET  /wlan                    {"stand": "offen"|"anmelden"|"aus"}, höchstens alle 20 s eine Anfrage ins Netz
 GET  /wlan/seite              {"stand","name","titel","teile":[{"art":"text"|"feld"|"haken"|"wahl"|"knopf"|"link","text","id","geheim","wert","an","auswahl"}]}, die Anmeldeseite von vorn
 POST /wlan/tat {"id","werte":{"id":"wert"}} -> Formular abschicken oder Verweis folgen, Antwort wie /wlan/seite
-GET  /dokumente               [{"id","name","ordner","geaendert"}] zuletzt bearbeitete Notizbücher mit Text, max. 30, ohne Ordner "Verwaltung" (auch darunter)
+GET  /tippen, POST /tippen     Stand der Tippübungen (daten/tippen.json, nur auf dem Gerät): {"sprache","tasten","de":{"lektion","weit","z":{Zeichen:[Fehler,ms,Anschläge]}},"fa":{...}}
+GET  /dokumente               [{"id","name","ordner","geaendert"}] für Claude: PDFs und beschriebene Notizbücher, zuletzt benutzte zuerst, max. 500, ohne gesperrte Ordner (auch darunter), mit "art":"text"|"pdf"
 GET  /dokumente?pdf=1         dasselbe samt PDFs, max. 500: dazu "art":"text"|"pdf", "groesse" (Bytes, nur PDF)
 POST /post/senden             {"an","betreff"} oder {"id"} (Antwort), {"text","anhaenge":[{"id","art":"pdf"|"docx"}]}; Bote hängt Seiten und PDFs an
                               und gibt den Auftrag an post/neu bzw. post/antwort; ohne Netz 202. Zusammen höchstens 18 MB, nichts aus Verwaltung/Unterlagen
 POST /claude/frage            {"text","dokument": id|null} Bote hängt die Seiten an und reicht an die Zentrale weiter
+POST /claude/bereit           {"dokument": id} schickt ein ausgewähltes PDF schon vorab zur Zentrale, 403 aus gesperrten Ordnern
+GET  /notizseiten?id=         [Seitenkennung] beschriebene Seiten, für die Seitenübersicht des Originals (folio-notizseiten.qmd)
 POST /claude/uebernehmen      {"aenderung": id} Bote sichert, holt die neue Fassung von der Zentrale, schreibt sie -> {"ok":true}
 POST /ablegen                 {"mail": id, "anhang": nr, "ziel": "remarkable"|"fachtexte"|"verwaltung"}
 
@@ -94,6 +97,44 @@ GET  /lexikon/artikel?id= -> {"id","titel","autor","stand","quelle","sprache","u
 POST /claude/frage mit "dokument":{"id":"lexikon:<id>"}: Artikel als Material, nicht änderbar. Der Bote reicht solche ids unverändert durch.
 Encyclopaedia Iranica fehlt: die Seite weist automatische Abrufe mit einer Bot-Prüfung ab.
 
+Persisch im Lexikon (woerterbuch.json.gz aus Wiktionary/kaikki.org, CC BY-SA, gebaut mit werkzeug/woerterbuch.py): ids "fa:", "fade:" (deutsches Stichwort), "fac:" (Claude auf Antippen, als ohne Quelle gekennzeichnet, gespeichert). Persische Suchwörter fragen nur Persisch.
+
+### Persisch (persisch.py)
+POST /persisch {"text"} -> {"text"}: Umschrift in persische Schrift durch Claude, höchstens 4000 Zeichen. Nur der Entwurf geht hinaus.
+Seiten: Persisch.qml (eine Instanz in Folio.qml), Belegung.js (ISIRI 9147), Tastatur.qml (Spicker). Strg+Leertaste Belegung, Strg+K Spicker, Strg+P wandeln und zurück, Umschalt+Leertaste Halbabstand.
+
+### Nachrichten (nachrichten.py, Server mp02-gateway aus github.com/moschle/kuckuck)
+Optionen nachrichten_adresse, nachrichten_schluessel; der Schlüssel öffnet alle Chats lesend und schreibend.
+GET  /nachrichten -> {"version","chats":[{"id","name","dienst","zeile","zeit","neu","archiv"}]}
+GET  /nachrichten/chat?id=&vor= -> {"nachrichten":[{"id","zeit","von","ich","art","text","rtl","dauer"?}],"vor"}; art = text|sprache|ton|bild|video|datei|gesperrt
+GET  /nachrichten/warten?seit= -> {"version","neues"}, bleibt bis 18 s offen
+GET  /nachrichten/bild?id=&nachricht= -> graues JPEG
+POST /nachrichten/senden {"id","text"}; POST /nachrichten/gelesen {"id","nachricht"}
+Der Bote merkt sich warten, bild und ältere Seiten nicht. Senden kommt nie in die Warteschlange.
+
 ### Anhänge: Ordner und Handschrift (tinte.py)
 Mailanhänge wählt man selbst, deshalb gelten die gesperrten Ordner (Unterlagen, Verwaltung) dort nicht. Für Claude bleiben sie gesperrt.
 Zu jedem PDF schickt der Bote "blaetter":[{"pdf":n|-1,"rm":base64?}] in der Reihenfolge des Geräts. Die Zentrale zeichnet Striche und Markierungen ein (227 Einheiten je Zoll, x ab Seitenmitte, y von oben); ohne Zeichnung bleibt das PDF bytegleich. Klappt das Einzeichnen nicht, geht die Mail nicht hinaus (422).
+
+### Tippen (Tippen.qml, Uebung.js, Kursdaten.js, Haende.qml; Belegung.js und Tastatur.qml gemeinsam mit dem Spicker)
+Zehnfingerkurs ohne Netz. Jede Lektion bringt wenige neue Zeichen; Wörter mit schwachen Zeichen kommen öfter. Weiter geht es ab 95 % Genauigkeit.
+Kursdaten.js baut geraet/kurs/bauen.py aus KTouch (deutsch, Markus Frisch, GPL-2.0-or-later) und Pilla (persisch, Amin Moniry, MIT).
+
+### Alltagsgriffe
+GET /post?...&suche= durchsucht Kopf und Text auf dem Server. POST /post/verschieben nimmt "ids" (Liste). Senden: "alle":true antwortet allen, "weiter":id mit "mit":[Nummern] leitet samt Anhängen weiter. Mail-JSON: "alle", "eigene".
+GET /claude/archiv?suche=, POST /claude/oeffnen {"id"}, POST /claude/weglegen {"id","zurueck"} (Papierkorb, nichts wird endgültig gelöscht). GET /kalender?suche= ein Jahr zurück und voraus.
+Suchzeile.qml ist das gemeinsame Suchfeld. Kopf.eingabe setzt den Fokus ins Feld; ohne Type Folio zeigt die Titelzeile damit den Knopf für die Bildschirmtastatur. Folio.tastatur rückt die Seiten darüber.
+
+### Nachschlagen (nachschlag.py, Nachschlag.qml)
+Langer Druck auf ein Wort. In PDFs und E-Books über die Auswahl des Originals (folio.qmd: SceneViewGestures, DeviceSceneView, PdfTextSelectionHandler), in Mail, Nachrichten, Claude und Lexikon über Folio.qml. Mail ohne Claude.
+POST /wort {"wort","umfeld"} -> {"wort","zusatz","zeilen":[{"text","rtl"}],"quelle","sprache","gesucht","satz","gestoert","claude"}; umfeld = Text ringsum mit Zeilenumbrüchen. Persisch: Wiktionary; Deutsch: DWDS, dann Wikipedia; Englisch, Französisch, Latein: FreeDict (fremdwoerter.db, gebaut mit werkzeug/fremdwoerter.py im Dockerfile). Kein Treffer: zeilen leer.
+POST /wort/claude {"wort","umfeld"} -> wie /wort, dazu "karte" (kurze Bedeutung). Der Bote nimmt es unter /wort/claude mit "dokument" an und lässt gesperrte Ordner nicht durch (403).
+POST /wort/karte {"wort","bedeutung","satz","werk"} -> {"ok","neu":bool}; Persisch nach "Persisch", alles andere nach "Nachgeschlagen", Marke "nachgeschlagen". Ohne Netz wartet die Karte (202).
+
+## Bilder, PDFs, Monat
+Anki: Kartenseiten mit Bildern, Formeln, Tabellen oder verdeckten Bildteilen zeichnet die Zentrale (karten.py): zeile bekommt "bild" (data-URL), "b", "h"; "text" bleibt dabei. "reich": Auszeichnung als StyledText (b, i, u). "statt":true an der Karte: die Rückseite enthält die Frage schon. Eine Abfrage zeichnet höchstens 9 Sekunden, dann kommen weniger Karten. Bilder holt der Medienabgleich nach jedem Abgleich. Eine Karte, die nur Ton hat, zeigt ♪.
+POST /anki/weglegen {"karte","art":"aussetzen"|"zurueckstellen"}; /anki/zurueck nimmt auch das zurück. Tasten wie in Anki: @ und -.
+Claude mit PDF: GET /claude/pdf?stand= -> {"da":bool}, PUT /claude/pdf?stand= (rohe Bytes, höchstens 60 MB, die letzten 10 bleiben unter /data/claude-pdf). stand = <id>_<Größe>-<Zeit>, hex.
+POST /claude/frage mit "dokument":{"id","name","pdf":stand,"hier":aufgeschlagene Seite ab 1,"blaetter":[{"pdf","rm","weg"}]}. Text und Markierungen gehen als Text mit, Handschrift holt sich Claude als Bild (seite_ansehen). PDFs sind nicht änderbar.
+Kalender: Monatsansicht (Monat.qml) fragt 42 Tage. Zeiträume über 14 Tage kommen aus dem gemerkten Vorrat, live überlasten sie Home Assistant. Taste M.
+qmd: folio-links.qmd und folio-notizseiten.qmd stammen aus xovi-qmd-extensions (Mitchell Scott, GPL-3.0-only).

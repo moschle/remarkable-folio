@@ -13,6 +13,9 @@ QtObject {
     readonly property int text: 30
     readonly property int kopf: 120
     readonly property int fuss: 64
+    property bool finger: false           // kein Type Folio dran: die Titelzeile zeigt den Knopf für die Bildschirmtastatur
+    property bool offen: false            // die Bildschirmtastatur steht
+    signal blende(bool auf)
     // Striche der Kalender, 10 px breit, senkrecht kachelbar
     readonly property var striche: [
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAECAAAAACSU/ERAAAAEUlEQVR42mNgAIL/YMBAiAkA3lsX6Xwi490AAAAASUVORK5CYII=",

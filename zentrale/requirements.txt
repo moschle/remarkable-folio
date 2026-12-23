@@ -6,3 +6,7 @@ rmscene==0.8.0
 pypdf==7.4.2
 cryptography==51.0.1
 beautifulsoup4==4.15.0
+simplemma==2.0.0
+weasyprint==70.0
+pypdfium2==5.16.0
+ziamath==0.13

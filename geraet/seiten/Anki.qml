@@ -124,6 +124,14 @@ FocusScope {
     function bewerte(note) {
         if (!karte || !offen) return
         netz.sende("/z/anki/antwort", { karte: karte.id, note: note, zeit: jetzt() })
+        naechste()
+    }
+    function legeWeg(art) {                // "zurueckstellen" bis morgen, "aussetzen" bis auf Weiteres
+        if (!karte) return
+        netz.sende("/z/anki/weglegen", { karte: karte.id, art: art })
+        naechste()
+    }
+    function naechste() {
         erledigt[karte.id] = Date.now()
         zurueckMoeglich = true
         offen = false
@@ -131,6 +139,11 @@ FocusScope {
         nr++
         if (nr >= karten.length) { karten = []; nr = 0; hole(true) }
     }
+    // Karten, die höher sind als der Platz, rücken in Schritten
+    property int schub: 0
+    property int ueberhang: 0
+    onKarteChanged: schub = 0
+    function schiebe(n) { schub = Math.max(0, Math.min(ueberhang, schub + n * 600)) }
     function jetzt() {
         const d = new Date()
         return stil.iso(d) + "T" + stil.zwei(d.getHours()) + ":" + stil.zwei(d.getMinutes()) + ":" + stil.zwei(d.getSeconds())
@@ -180,6 +193,10 @@ FocusScope {
         }
         if (k === Qt.Key_Space || k === Qt.Key_Return || k === Qt.Key_Enter) { if (karte) { if (offen && k !== Qt.Key_Space) bewerte(3); else offen = true } }
         else if (k >= Qt.Key_1 && k <= Qt.Key_4) { if (offen) bewerte(k - Qt.Key_0) }
+        else if (k === Qt.Key_Down || k === Qt.Key_PageDown) schiebe(1)
+        else if (k === Qt.Key_Up || k === Qt.Key_PageUp) schiebe(-1)
+        else if (ev.text === "-") legeWeg("zurueckstellen")
+        else if (ev.text === "@") legeWeg("aussetzen")
         else if (k === Qt.Key_Z || k === Qt.Key_Backspace) nimmZurueck()
         else if (k === Qt.Key_R) gleiche()
         else if (k === Qt.Key_Escape) zu()
@@ -290,10 +307,12 @@ FocusScope {
                 titel: anki.deck ? anki.deck.kurz || anki.deck.name : ""
                 neben: anki.kartenLage === "fehler" && anki.kartenSatz ? anki.kartenSatz : anki.rest > 0 ? "" + anki.rest : ""
                 lage: anki.kartenLage === "netz" ? "netz" : anki.kartenLage === "fehler" ? "fehler" : anki.kartenLage === "laden" && !kv.k ? "wartet" : ""
-                taten: [{ s: "arrow_left", n: "zu" }, { s: "undo", n: "zurueck", aus: !anki.zurueckMoeglich }, { s: "rotate", n: "abgleich" }]
+                taten: [{ s: "arrow_left", n: "zu" }, { s: "undo", n: "zurueck", aus: !anki.zurueckMoeglich },
+                        { s: "clock", n: "zurueckstellen", aus: !kv.k }, { s: "eye_closed", n: "aussetzen", aus: !kv.k }, { s: "rotate", n: "abgleich" }]
                 onTat: function(n) {
                     if (n === "zu") anki.zu()
                     else if (n === "zurueck") anki.nimmZurueck()
+                    else if (n === "zurueckstellen" || n === "aussetzen") anki.legeWeg(n)
                     else anki.gleiche()
                 }
             }
@@ -310,29 +329,28 @@ FocusScope {
                     width: Math.min(parent.width, 1200)
                     anchors.horizontalCenter: parent.horizontalCenter
                     // die Frage bleibt beim Aufdecken an ihrem Platz
-                    y: Math.max(24, Math.round(parent.height * 0.36 - vorn.height / 2))
+                    readonly property int zuviel: Math.max(0, height + 48 - parent.height)
+                    onZuvielChanged: {
+                        anki.ueberhang = zuviel
+                        // beim Aufdecken steht die Antwort im Bild
+                        anki.schub = anki.offen && vorn.visible ? Math.max(0, Math.min(zuviel, strich.y)) : 0
+                    }
+                    y: zuviel ? 24 - Math.min(anki.schub, zuviel)
+                              : Math.max(24, Math.min(parent.height - height - 24, Math.round(parent.height * 0.36 - (vorn.visible ? vorn : hinten).height / 2)))
                     spacing: 30
                     Column {
                         id: vorn
+                        visible: !(anki.offen && kv.k && kv.k.statt)
                         width: parent.width
                         spacing: 10
                         Repeater {
                             model: kv.k ? kv.k.frage : []
-                            Text {
-                                required property var modelData
-                                width: vorn.width
-                                text: stil.gerichtet(modelData.text, modelData.rtl)
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                horizontalAlignment: Text.AlignHCenter
-                                font.family: modelData.rtl ? stil.persisch : stil.schrift(text, stil.lese)
-                                font.pixelSize: modelData.gross ? (modelData.rtl ? 56 : 52) : (modelData.rtl ? 34 : 36)
-                                lineHeight: modelData.rtl ? 1.0 : 1.1
-                            }
+                            Kartenzeile { stil: anki.stil; vorn: true }
                         }
                     }
                     Rectangle {
-                        visible: anki.offen
+                        id: strich
+                        visible: anki.offen && vorn.visible
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: 120; height: stil.linie
                         color: "black"
@@ -344,18 +362,7 @@ FocusScope {
                         spacing: 10
                         Repeater {
                             model: kv.k ? kv.k.antwort : []
-                            Text {
-                                required property var modelData
-                                width: hinten.width
-                                text: stil.gerichtet(modelData.text, modelData.rtl)
-                                textFormat: Text.PlainText
-                                wrapMode: Text.Wrap
-                                horizontalAlignment: Text.AlignHCenter
-                                color: modelData.gross ? "black" : stil.grau
-                                font.family: modelData.rtl ? stil.persisch : stil.schrift(text, stil.lese)
-                                font.pixelSize: modelData.gross ? (modelData.rtl ? 46 : 44) : (modelData.rtl ? 32 : 34)
-                                lineHeight: modelData.rtl ? 1.0 : 1.1
-                            }
+                            Kartenzeile { stil: anki.stil }
                         }
                     }
                 }
@@ -365,7 +372,11 @@ FocusScope {
                     lage: kv.k ? "" : anki.kartenLage === "" ? "leer" : anki.kartenLage === "laden" ? "" : anki.kartenLage
                     satz: anki.kartenLage === "einrichten" ? anki.kartenSatz : ""
                 }
-                MouseArea { anchors.fill: parent; onClicked: if (kv.k) anki.offen = true }
+                MouseArea { anchors.fill: parent; onClicked: {
+                    if (!kv.k) return
+                    if (!anki.offen) anki.offen = true
+                    else if (anki.ueberhang) { if (anki.schub >= anki.ueberhang) anki.schub = 0; else anki.schiebe(1) }
+                } }
             }
             Item {
                 id: leiste

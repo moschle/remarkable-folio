@@ -70,10 +70,11 @@ def test_stapel_und_karten(voll):
         s, d = a.get(f"/anki/karten?stapel={st['Persisch']['id']}")
         k = {x["id"]: x for x in d["karten"]}
         assert set(k) == {*ids[:3], ids[4]} and d["rest"] == 4
-        assert k[ids[0]]["frage"] == [{"text": "کتاب", "rtl": True, "gross": True},
+        assert k[ids[0]]["frage"] == [{"text": "کتاب", "rtl": True, "gross": True, "reich": "<b>کتاب</b>"},
                                       {"text": "ketāb", "rtl": False, "gross": False}]
         assert [z["text"] for z in k[ids[0]]["antwort"]] == ["das Buch", "Plural: کتاب‌ها & mehr"]
-        assert [z["text"] for z in k[ids[1]]["antwort"]] == ["– Haus", "– Heim", "[Bild]"]
+        (z,) = k[ids[1]]["antwort"]                      # mit Bild: gezeichnet, der Text bleibt dabei
+        assert z["text"] == "– Haus – Heim [Bild]" and z["bild"].startswith("data:image/png;base64,") and z["b"] == 1200 and z["h"] > 60
         assert [z["text"] for z in k[ids[2]]["antwort"]] == ["getippt"] and len(k[ids[2]]["frage"]) == 1
         assert not k[ids[4]]["frage"][0]["gross"]
         assert k[ids[0]]["stufen"] == ["<1 Min.", "<6 Min.", "<10 Min.", k[ids[0]]["stufen"][3]]
@@ -230,3 +231,27 @@ def test_archiv_ausgeblendet(voll):
     col.close()
     with App(daten) as a:
         assert {x["name"] for x in a.get("/anki")[1]["stapel"]} == {"Persisch", "Persisch::Tief"}
+
+
+def test_weglegen(voll):
+    daten, ids = voll
+    with App(daten) as a:
+        st = {x["name"]: x for x in a.get("/anki")[1]["stapel"]}["Persisch"]["id"]
+        da = lambda: {x["id"] for x in a.get(f"/anki/karten?stapel={st}")[1]["karten"]}
+        assert ids[0] in da() and ids[1] in da()
+        assert a.tu("/anki/weglegen", karte=ids[0], art="aussetzen")[0] == 200
+        assert a.tu("/anki/weglegen", karte=ids[1], art="zurueckstellen")[0] == 200
+        assert not {ids[0], ids[1]} & da()
+        assert a.tu("/anki/zurueck")[0] == 200 and ids[1] in da() and ids[0] not in da()
+        assert a.tu("/anki/zurueck")[0] == 200 and ids[0] in da()
+        assert a.tu("/anki/weglegen", karte=ids[0], art="löschen")[0] == 400
+        assert a.tu("/anki/weglegen", karte=5, art="aussetzen")[0] == 200     # anderswo gelöscht: nichts zu tun
+
+
+def test_auszeichnung():
+    from anki_ import als_zeilen, zeilen
+    z = als_zeilen(zeilen('<b>eins<br>zwei <i>x</b> y</i> 1 &lt; 2<br><span class="cloze">Kanon</span><span>!</span>'))
+    assert [x["text"] for x in z] == ["eins", "zwei x y 1 < 2", "Kanon!"]
+    assert [x.get("reich") for x in z] == ["<b>eins</b>", "<b>zwei <i>x</i></b><i> y</i> 1 &lt; 2", "<b>Kanon</b>!"]
+    assert "reich" not in als_zeilen(zeilen("schlicht"))[0]
+    assert zeilen("[anki:play:a:0]") == ["♪"] and zeilen("a [sound:x.mp3]") == ["a"]

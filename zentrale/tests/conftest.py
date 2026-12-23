@@ -101,6 +101,13 @@ class Imap(Zeilen):
                         daten, name = m["roh"], "BODY[]"
                     self.sag(kopf, f" {name} {{{len(daten)}}}")
                     self.wfile.write(daten + b")\r\n")
+            elif befehl == "SEARCH":
+                laenge = int(re.search(r"\{(\d+)\}$", rest)[1])
+                self.sag("+ weiter")
+                wort = self.rfile.read(laenge).decode().casefold()
+                self.rfile.readline()
+                self.sag("* SEARCH " + " ".join(str(m["uid"]) for m in self.mails
+                                                if wort in m["roh"].decode("utf-8", "replace").casefold()))
             elif befehl == "STORE":
                 nr, _, flags = rest.split(" ", 2)
                 for m in self.mails:

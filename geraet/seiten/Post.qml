@@ -4,14 +4,21 @@ FocusScope {
     id: post
     required property Stil stil
     required property Netz netz
+    required property Persisch persisch
     property bool aktiv: false
     signal schliessen()
 
     readonly property bool quer: width > height
-    property string ansicht: "liste"      // "liste" | "mail" | "ablegen" | "antwort" | "neu"
+    property string ansicht: "liste"      // "liste" | "mail" | "ablegen" | "antwort" | "alle" | "weiter" | "neu"
 
     // Liste
     property string ordner: "eingang"     // "eingang" | "gesendet" | "papierkorb"
+    property bool sucht: false            // die Suchzeile ist offen
+    property string suche: ""             // wonach die Liste gerade gefiltert ist
+    property bool waehlt: false           // mehrere markieren
+    property var markiert: ({})           // id -> true
+    readonly property int zahl: Object.keys(markiert).length
+    property var verworfen: null          // { fach, entwurf }: eben gelöschter Entwurf, unten zurückzuholen
     property var weg: ({})                // id -> true: verschoben, bis der Server es bestätigt
     property int seite: 1
     property int seiten: 1
@@ -49,7 +56,7 @@ FocusScope {
             if (!a) { absage = null; return }
             if (absage && absage.kennung === a.kennung) return
             const e = a.entwurf && a.entwurf.anhaenge ? a.entwurf : null
-            const fach = !e ? "" : e.id || "neu"
+            const fach = !e ? "" : e.fach || e.id || "neu"
             if (e && entwuerfe[fach]) return      // dort liegt schon ein anderer Entwurf, erst danach
             if (e) entwuerfe[fach] = e
             absage = { kennung: a.kennung, satz: a.satz, fach: fach }
@@ -63,10 +70,21 @@ FocusScope {
     }
     function zurAbsage() {
         if (!absage || !absage.fach) return absageWeg()
-        if (absage.fach === "neu") return schreibe()
-        offen = absage.fach
+        zumEntwurf(absage.fach)
+    }
+    function zumEntwurf(fach) {           // "neu", id, "alle:" + id oder "weiter:" + id
+        if (fach === "neu") return schreibe()
+        const t = /^(?:(alle|weiter):)?(.*)$/.exec(fach)
+        offen = t[2]
         holeMail()
-        ansicht = "antwort"
+        if (t[1] === "weiter") buch()
+        ansicht = t[1] || "antwort"
+    }
+    function holeEntwurf() {
+        const v = verworfen
+        verworfen = null
+        entwuerfe[v.fach] = v.entwurf
+        zumEntwurf(v.fach)
     }
 
     onAktivChanged: {
@@ -77,25 +95,34 @@ FocusScope {
     Component.onCompleted: if (aktiv) zeige()
 
     function zeige() {
-        const s = seite, ord = ordner
+        const s = seite, ord = ordner, w = suche, fach = ord + s + " " + w
         versand = ""
-        const b = blaetter[ord + s]
+        const b = blaetter[fach]
         if (b) setze(b.o)
         else { mails = []; hat = false }
         if (!aktiv) return
         if (!b) lage = "laden"
-        netz.lade("post?seite=" + s + (ord === "eingang" ? "" : "&ordner=" + ord), b ? b.bild : "", function(o, bild) {
-            blaetter[ord + s] = { o: o, bild: bild }
-            if (s === seite && ord === ordner) setze(o)
+        netz.lade("post?seite=" + s + (ord === "eingang" ? "" : "&ordner=" + ord) + (w ? "&suche=" + encodeURIComponent(w) : ""), b ? b.bild : "", function(o, bild) {
+            blaetter[fach] = { o: o, bild: bild }
+            if (s === seite && ord === ordner && w === suche) setze(o)
         }, function(l, t) {
-            if (s !== seite || ord !== ordner) return
+            if (s !== seite || ord !== ordner || w !== suche) return
             lage = l === "" && mails.length === 0 ? "leer" : l
             satz = t
         })
         holeAbsage()
     }
+    onAnsichtChanged: if (ansicht !== "liste") verworfen = null
     function schreibe() {
         ansicht = "neu"
+        buch()
+    }
+    function leiteWeiter() {
+        if (!mail) return
+        ansicht = "weiter"
+        buch()
+    }
+    function buch() {
         netz.lade("post/adressen", adressBild, function(o, bild) { adressbuch = o; adressBild = bild }, function() {})
     }
     function setze(o) {
@@ -149,28 +176,57 @@ FocusScope {
         })
     }
     function zeigeOrdner(o) {
-        ordner = ordner === o ? "eingang" : o
+        ordner = o
+        waehlt = false
+        markiert = ({})
         seite = 1
         sel = 0
         zeige()
     }
     // Löschen heißt: in den Papierkorb des Kontos. Im Papierkorb holt dieselbe Taste die Mail zurück.
-    function verschiebe(id) {
-        if (!id || weg[id]) return
-        weg[id] = true
-        netz.sende("/z/post/verschieben", { id: id, ziel: ordner === "papierkorb" ? "zurueck" : "papierkorb" }, function(s, o) {
+    function verschiebe(liste) {
+        const ids = liste.filter(function(id) { return id && !weg[id] })
+        if (!ids.length) return
+        for (const id of ids) weg[id] = true
+        netz.sende("/z/post/verschieben", { ids: ids, ziel: ordner === "papierkorb" ? "zurueck" : "papierkorb" }, function(s, o) {
             if (s === 200 || s === 202) {
                 if (s === 200) { blaetter = ({}); zeige() }
                 return
             }
-            delete weg[id]
+            for (const id of ids) delete weg[id]
             zeige()
             lage = s === 0 || s === 503 ? "netz" : "fehler"
             satz = o && o.fehler ? o.fehler : ""
         })
-        mails = mails.filter(function(m) { return m.id !== id })
+        mails = mails.filter(function(m) { return ids.indexOf(m.id) < 0 })
         if (sel >= mails.length) sel = Math.max(0, mails.length - 1)
         if (ansicht === "mail") ansicht = "liste"
+    }
+    function markiere(i) {
+        const m = mails[i]
+        if (!m) return
+        sel = i
+        waehlt = true
+        const neu = Object.assign({}, markiert)
+        if (neu[m.id]) delete neu[m.id]; else neu[m.id] = true
+        markiert = neu
+    }
+    function waehleFertig() { waehlt = false; markiert = ({}) }
+    function raeume() { const ids = Object.keys(markiert); waehleFertig(); verschiebe(ids) }
+    function oeffneSuche() { waehleFertig(); sucht = true; suchzeile.fasse() }
+    function filtere(w) {
+        w = w.trim()
+        if (w === suche) return
+        suche = w
+        seite = 1
+        sel = 0
+        zeige()
+    }
+    function sucheZu() {
+        suchzeile.text = ""
+        sucht = false
+        post.forceActiveFocus()
+        filtere("")
     }
     function anhangText(a) {
         let t = a.art || ""
@@ -187,20 +243,37 @@ FocusScope {
     Keys.onPressed: function(ev) {
         if (ansicht !== "liste") return
         ev.accepted = true
+        if (ev.key === Qt.Key_F && stil.strg(ev)) return oeffneSuche()
+        if (lenke(ev)) return
         switch (stil.taste(ev)) {
-        case Qt.Key_Down: case Qt.Key_Tab: waehle(1); break
-        case Qt.Key_Up: case Qt.Key_Backtab: waehle(-1); break
-        case Qt.Key_Left: case Qt.Key_PageUp: blaettere(-1); break
-        case Qt.Key_Right: case Qt.Key_PageDown: blaettere(1); break
-        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: oeffne(sel); break
+        case Qt.Key_Left: blaettere(-1); break
+        case Qt.Key_Right: blaettere(1); break
+        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: if (waehlt) markiere(sel); else oeffne(sel); break
+        case Qt.Key_X: markiere(sel); break
+        case Qt.Key_S: case Qt.Key_Slash: oeffneSuche(); break
+        case Qt.Key_E: zeigeOrdner("eingang"); break
         case Qt.Key_N: schreibe(); break
         case Qt.Key_R: zeige(); break
         case Qt.Key_G: zeigeOrdner("gesendet"); break
         case Qt.Key_P: zeigeOrdner("papierkorb"); break
-        case Qt.Key_Backspace: case Qt.Key_Delete: if (mails[sel]) verschiebe(mails[sel].id); break
-        case Qt.Key_Escape: schliessen(); break
+        case Qt.Key_Backspace: case Qt.Key_Delete: if (waehlt) raeume(); else if (mails[sel]) verschiebe([mails[sel].id]); break
+        case Qt.Key_Escape:
+            if (waehlt) waehleFertig()
+            else if (sucht) sucheZu()
+            else if (ordner !== "eingang") zeigeOrdner("eingang")
+            else schliessen()
+            break
         default: ev.accepted = false
         }
+    }
+    function lenke(ev) {                  // gilt auch, während der Cursor in der Suche steht
+        switch (ev.key) {
+        case Qt.Key_Down: case Qt.Key_Tab: waehle(1); return true
+        case Qt.Key_Up: case Qt.Key_Backtab: waehle(-1); return true
+        case Qt.Key_PageUp: blaettere(-1); return true
+        case Qt.Key_PageDown: blaettere(1); return true
+        }
+        return false
     }
 
     // ---------------------------------------------------------------- Liste
@@ -210,24 +283,46 @@ FocusScope {
 
         Kopf {
             stil: post.stil
-            titel: post.ordner === "gesendet" ? "Gesendet" : post.ordner === "papierkorb" ? "Papierkorb" : "Mail"
-            gewaehlt: post.ordner
+            titel: post.zahl + " gewählt"
+            reiter: post.waehlt ? [] : [{ w: "Eingang", n: "eingang" }, { w: "Gesendet", n: "gesendet" }, { w: "Papierkorb", n: "papierkorb" }]
+            reiterAn: post.ordner
+            eingabe: post.sucht ? suchzeile.fasse : null
+            onReiterGetippt: function(n) { post.zeigeOrdner(n) }
+            gewaehlt: post.sucht ? "suche" : ""
             lage: post.lage === "laden" ? (post.hat ? "" : "wartet") : post.lage === "netz" ? "netz" : post.lage === "fehler" && post.hat ? "fehler" : post.versand
-            taten: [{ s: "text_edit", n: "neu" }, { s: "send", n: "gesendet" }, { s: "trashcan", n: "papierkorb" }, { s: "chevron_left", n: "vor", aus: post.seite <= 1 }, { s: "chevron_right", n: "nach", aus: post.seite >= post.seiten }, { s: "rotate", n: "frisch" }]
+            taten: post.waehlt ? [{ s: "x", n: "fertig" }, { s: post.ordner === "papierkorb" ? "restore" : "trashcan", n: "weg", aus: !post.zahl }, { s: "chevron_left", n: "vor", aus: post.seite <= 1 }, { s: "chevron_right", n: "nach", aus: post.seite >= post.seiten }]
+                : [{ s: "text_edit", n: "neu" }, { s: "lens", n: "suche" }, { s: "checkbox_checked", n: "waehlen", aus: !post.mails.length }, { s: "chevron_left", n: "vor", aus: post.seite <= 1 }, { s: "chevron_right", n: "nach", aus: post.seite >= post.seiten }, { s: "rotate", n: "frisch" }]
             onTat: function(n) {
                 if (n === "vor") post.blaettere(-1)
                 else if (n === "nach") post.blaettere(1)
                 else if (n === "neu") post.schreibe()
-                else if (n === "gesendet" || n === "papierkorb") post.zeigeOrdner(n)
+                else if (n === "suche") { if (post.sucht) post.sucheZu(); else post.oeffneSuche() }
+                else if (n === "waehlen") post.waehlt = true
+                else if (n === "fertig") post.waehleFertig()
+                else if (n === "weg") post.raeume()
                 else post.zeige()
             }
         }
+        Suchzeile {
+            id: suchzeile
+            visible: post.sucht
+            stil: post.stil
+            persisch: post.persisch
+            schliessbar: true
+            lenke: post.lenke
+            onLos: {
+                if (text.trim() === post.suche && post.suche !== "") { if (post.lage === "") post.oeffne(post.sel) }
+                else post.filtere(text)
+            }
+            onZu: post.sucheZu()
+        }
         Item {
             id: liste
-            y: stil.kopf
+            y: stil.kopf + (post.sucht ? 88 : 0)
             width: parent.width
-            height: parent.height - stil.kopf - stil.fuss
-            readonly property int reihe: Math.min(140, Math.floor(height / 9))
+            height: parent.height - y - stil.fuss
+            clip: true
+            readonly property int reihe: Math.max(100, Math.min(140, Math.floor(height / 9)))
             Repeater {
                 model: post.mails
                 Item {
@@ -238,7 +333,14 @@ FocusScope {
                     width: liste.width
                     height: liste.reihe
                     Rectangle { visible: post.sel === zeile.index; x: stil.rand - 28; y: 22; width: 6; height: parent.height - 44; color: "black" }
-                    Rectangle { visible: !!zeile.modelData.neu; x: stil.rand; y: parent.height / 2 - 33; width: 14; height: 14; radius: 7; color: "black" }
+                    Image {
+                        visible: post.waehlt
+                        x: stil.rand - 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        source: "qrc:/ark/icons/" + (post.markiert[zeile.modelData.id] ? "checkbox_checked" : "checkbox_unchecked")
+                        sourceSize.width: 40; sourceSize.height: 40
+                    }
+                    Rectangle { visible: !!zeile.modelData.neu && !post.waehlt; x: stil.rand; y: parent.height / 2 - 33; width: 14; height: 14; radius: 7; color: "black" }
                     Text {
                         x: stil.rand + 36
                         y: parent.height / 2 - 46
@@ -294,14 +396,18 @@ FocusScope {
                         font.pixelSize: stil.klein
                     }
                     Rectangle { x: stil.rand; y: parent.height - 2; width: parent.width - 2 * stil.rand; height: stil.linie; color: stil.grau }
-                    MouseArea { anchors.fill: parent; onClicked: post.oeffne(zeile.index) }
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: { if (post.waehlt) post.markiere(zeile.index); else post.oeffne(zeile.index) }
+                        onPressAndHold: post.markiere(zeile.index)
+                    }
                 }
             }
             Zustand {
                 stil: post.stil
                 anchors.fill: parent
-                lage: post.mails.length > 0 ? "" : post.lage === "laden" ? "" : post.lage
-                satz: post.lage === "leer" ? "" : post.satz
+                lage: post.mails.length > 0 ? "" : post.lage === "laden" ? (post.suche ? "laden" : "") : post.lage === "leer" && post.suche ? "nichts" : post.lage
+                satz: lage === "nichts" ? "Keine Mail" : post.lage === "leer" ? "" : post.satz
             }
         }
         Row {
@@ -310,10 +416,10 @@ FocusScope {
             y: parent.height - stil.fuss
             height: stil.fuss
             spacing: 12
-            readonly property string absage: !post.absage ? post.hinweis : (post.absage.fach ? "Nicht gesendet: " : "") + post.absage.satz
+            readonly property string absage: post.verworfen ? "Entwurf gelöscht, zurückholen" : !post.absage ? post.hinweis : (post.absage.fach ? "Nicht gesendet: " : "") + post.absage.satz
             visible: post.gestoert.length > 0 || absage !== ""
-            TapHandler { enabled: fuss.absage !== ""; margin: 20; onTapped: post.zurAbsage() }
-            Image { anchors.verticalCenter: parent.verticalCenter; source: "qrc:/ark/icons/warning_circle"; sourceSize.width: 32; sourceSize.height: 32 }
+            TapHandler { enabled: fuss.absage !== ""; margin: 20; onTapped: { if (post.verworfen) post.holeEntwurf(); else post.zurAbsage() } }
+            Image { anchors.verticalCenter: parent.verticalCenter; source: "qrc:/ark/icons/" + (post.verworfen ? "undo" : "warning_circle"); sourceSize.width: 32; sourceSize.height: 32 }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: fuss.absage || post.gestoert.join(", ")
@@ -352,10 +458,11 @@ FocusScope {
                 ev.accepted = true
                 const k = stil.taste(ev)
                 if (k === Qt.Key_Escape || k === Qt.Key_Backspace) post.ansicht = "liste"
-                else if (k === Qt.Key_Delete) post.verschiebe(post.offen)
+                else if (k === Qt.Key_Delete) post.verschiebe([post.offen])
                 else if (k === Qt.Key_Right || k === Qt.Key_Down || k === Qt.Key_Space || k === Qt.Key_PageDown) blatt.vor()
                 else if (k === Qt.Key_Left || k === Qt.Key_Up || k === Qt.Key_PageUp) blatt.zurueck()
-                else if (k === Qt.Key_A) { if (post.mail) post.ansicht = "antwort" }
+                else if (k === Qt.Key_A) { if (post.mail) post.ansicht = (ev.modifiers & Qt.ShiftModifier) && (mv.m.alle || []).length ? "alle" : "antwort" }
+                else if (k === Qt.Key_W && !stil.strg(ev)) post.leiteWeiter()
                 else if (k === Qt.Key_L) post.lege(0)
                 else if (k >= Qt.Key_1 && k <= Qt.Key_9) post.lege(k - Qt.Key_1)
                 else ev.accepted = false
@@ -366,12 +473,15 @@ FocusScope {
                 neben: (mv.m.konto || mv.kurz.konto || "") + "  ·  " + stil.wann(mv.m.zeit || mv.kurz.zeit)
                 lage: post.beantwortet[post.offen] || (post.mailLage === "netz" ? "netz" : "")
                 taten: [{ s: "arrow_left", n: "zu" }, { s: "arrow_bend_up_left", n: "antwort", aus: !post.mail }]
+                       .concat((mv.m.alle || []).length ? [{ s: "arrow_bend_up_left", n: "alle", z: "alle" }] : [])
+                       .concat([{ s: "arrow_bend_up_right", n: "weiter", aus: !post.mail }])
                        .concat(mv.anh.length ? [{ s: "import", n: "ablegen" }] : [])
                        .concat([{ s: post.ordner === "papierkorb" ? "restore" : "trashcan", n: "weg" }])
                 onTat: function(n) {
                     if (n === "zu") post.ansicht = "liste"
-                    else if (n === "antwort") post.ansicht = "antwort"
-                    else if (n === "weg") post.verschiebe(post.offen)
+                    else if (n === "antwort" || n === "alle") post.ansicht = n
+                    else if (n === "weiter") post.leiteWeiter()
+                    else if (n === "weg") post.verschiebe([post.offen])
                     else post.lege(0)
                 }
             }
@@ -637,23 +747,34 @@ FocusScope {
     // ---------------------------------------------------------------- Schreiben: neue Mail oder Antwort
     Loader {
         anchors.fill: parent
-        active: post.ansicht === "antwort" || post.ansicht === "neu"
+        active: ["antwort", "alle", "weiter", "neu"].indexOf(post.ansicht) >= 0
         focus: active
         sourceComponent: Schreiben {
+            persisch: post.persisch
             focus: true
             stil: post.stil
             netz: post.netz
             readonly property bool neu: post.ansicht === "neu"
-            readonly property string fach: neu ? "neu" : post.offen
+            fach: neu ? "neu" : (post.ansicht === "antwort" ? "" : post.ansicht + ":") + post.offen
             readonly property var m: post.mail || ({})
-            antwortAuf: neu ? "" : post.offen
-            titel: neu ? "Neue Mail" : m.von || m.adresse || ""
-            adresse: neu ? post.adressbuch.von || "" : m.antwort_an || m.adresse || ""
+            antwortAuf: neu || post.ansicht === "weiter" ? "" : post.offen
+            alle: post.ansicht === "alle"
+            weiter: post.ansicht === "weiter" ? post.offen : ""
+            titel: neu ? "Neue Mail" : weiter ? "Weiterleiten" : m.von || m.adresse || ""
+            adresse: neu ? post.adressbuch.von || "" : weiter ? m.eigene || "" : (m.antwort_an || m.adresse || "") + (alle ? ", " + (m.alle || []).join(", ") : "")
             signiert: neu ? !!post.adressbuch.signiert : !!m.signiert
             adressen: post.adressbuch.adressen || []
-            Component.onCompleted: beginne(post.entwuerfe[fach])
+            Component.onCompleted: beginne(post.entwuerfe[fach] || (!weiter ? null : {
+                an: "", betreff: /^\s*(fwd?|wg)\s*:/i.test(m.betreff || "") ? m.betreff : "Fwd: " + (m.betreff || ""), text: "",
+                anhaenge: (m.anhaenge || []).map(function(a) { return { id: "mail:" + a.nr, nr: a.nr, name: a.name, art: "mail", als: a.art, groesse: a.groesse } }) }))
+            onVerwirf: function(entwurf) {
+                if (entwurf.an || entwurf.text) post.verworfen = { fach: fach, entwurf: entwurf }
+                delete post.entwuerfe[fach]
+                post.absageWeg(fach)
+                post.ansicht = "liste"
+            }
             onZu: function(entwurf) {
-                if (entwurf.an || entwurf.text || entwurf.anhaenge.length) post.entwuerfe[fach] = entwurf
+                if (entwurf.an || entwurf.text || !weiter && entwurf.anhaenge.length) post.entwuerfe[fach] = entwurf
                 else { delete post.entwuerfe[fach]; post.absageWeg(fach) }
                 post.ansicht = neu ? "liste" : "mail"
             }

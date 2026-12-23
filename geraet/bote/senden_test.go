@@ -26,7 +26,7 @@ func TestMailSenden(t *testing.T) {
 	schreib(text+".metadata", `{"visibleName":"Kapitel","type":"DocumentType","parent":"","lastModified":"2"}`)
 	schreib(text+".content", `{"fileType":"notebook","cPages":{"pages":[{"id":"`+blatt1+`"}]}}`)
 	schreib(text+"/"+blatt1+".rm", kopf+strings.Repeat(" ", 43-len(kopf))+"\x00\x00\x00\x00\x00\x00\x00\x07")
-	schreib(pdf+".metadata", `{"visibleName":"Aufsatz","type":"DocumentType","parent":"","lastModified":"1"}`)
+	schreib(pdf+".metadata", `{"visibleName":"Aufsatz","type":"DocumentType","parent":"","lastModified":"1","lastOpened":"5","lastOpenedPage":0}`)
 	schreib(pdf+".pdf", "%PDF-1.4")
 	schreib(pdf+".content", `{"fileType":"pdf","cPages":{"pages":[{"id":"`+blatt1+`","redir":{"value":0}},{"id":"`+text+`"},{"id":"`+ordner+`","redir":{"value":1},"deleted":{"value":1}}]}}`)
 	schreib(pdf+"/"+blatt1+".rm", "tinte")
@@ -66,8 +66,8 @@ func TestMailSenden(t *testing.T) {
 	if len(l) != 3 || l[0].ID != geheim || l[1].Art != "text" || l[2].Art != "pdf" || l[2].Groesse != 8 {
 		t.Fatal("Auswahl:", l)
 	}
-	if l, _ = b.dok.liste(9, false); len(l) != 1 || l[0].ID != text {
-		t.Fatal("Claude sieht nur Texte:", l)
+	if l, _ = b.dok.liste(9, false); len(l) != 2 || l[0].ID != pdf || l[0].Art != "pdf" || l[1].ID != text {
+		t.Fatal("Claude sieht nichts aus Verwaltung, zuletzt Geöffnetes zuerst:", l)
 	}
 	beide := `"anhaenge":[{"id":"` + text + `","art":"docx"},{"id":"` + pdf + `","art":"pdf"}]}`
 	if s := ruf(`{"an":"a@b.de","text":"x",` + beide); s != 200 || pfad != "/post/neu" {

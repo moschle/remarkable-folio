@@ -5,6 +5,7 @@ Item {
     id: knopf
     property string symbol
     property int mass: 48
+    property string zusatz                // ein Wort unter dem Symbol, wo zwei gleiche nebeneinanderstehen
     property bool kreis: false
     property bool gewaehlt: false
     signal getippt()
@@ -25,6 +26,14 @@ Item {
         source: knopf.symbol ? "qrc:/ark/icons/" + knopf.symbol : ""
         sourceSize.width: knopf.mass
         sourceSize.height: knopf.mass
+    }
+    Text {
+        visible: knopf.zusatz !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 62
+        text: knopf.zusatz
+        font.family: "reMarkable Sans"
+        font.pixelSize: 22
     }
     Rectangle {
         visible: knopf.gewaehlt && !knopf.kreis

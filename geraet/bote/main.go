@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 )
@@ -35,6 +36,10 @@ type bote struct {
 	eingang  string
 	post     string // fertige Mails, solange sie unterwegs sind oder warten
 	portal   *portal
+
+	tippen       string // Stand der Tippübungen, bleibt auf dem Gerät
+	tippenSperre sync.Mutex
+	pdfSperre    sync.Mutex
 }
 
 func main() {
@@ -71,6 +76,7 @@ func main() {
 	b.netz = &http.Client{Transport: t}
 	b.schlange = neueSchlange(filepath.Join(basis, "daten", "schlange.json"), b.reiche)
 	b.post = filepath.Join(basis, "daten", "post")
+	b.tippen = filepath.Join(basis, "daten", "tippen.json")
 	b.raeumePost()
 	os.RemoveAll(b.eingang)
 	os.MkdirAll(b.eingang, 0o700)
@@ -109,21 +115,43 @@ func (b *bote) wege() http.Handler {
 		antwort(w, 200, map[string]bool{"ok": true})
 	})
 	m.HandleFunc("GET /dokumente", func(w http.ResponseWriter, r *http.Request) {
-		n, pdf := 30, r.URL.Query().Get("pdf") == "1"
-		if pdf {
-			n = 500
-		}
-		l, err := b.dok.liste(n, pdf)
+		l, err := b.dok.liste(500, r.URL.Query().Get("pdf") == "1")
 		if err != nil {
 			fehler(w, 500, "Die Texte sind gerade nicht lesbar.")
 			return
 		}
 		antwort(w, 200, l)
 	})
+	m.HandleFunc("GET /notizseiten", func(w http.ResponseWriter, r *http.Request) {
+		antwort(w, 200, b.dok.notizseiten(r.URL.Query().Get("id")))
+	})
+	m.HandleFunc("GET /tippen", func(w http.ResponseWriter, r *http.Request) {
+		d, err := os.ReadFile(b.tippen)
+		if err != nil || !json.Valid(d) {
+			d = []byte("{}")
+		}
+		roh(w, 200, d)
+	})
+	m.HandleFunc("POST /tippen", func(w http.ResponseWriter, r *http.Request) {
+		d, err := io.ReadAll(r.Body)
+		if err != nil || len(d) > 256<<10 || !json.Valid(d) || !bytes.HasPrefix(d, []byte("{")) {
+			fehler(w, 400, "Der Übungsstand ist unlesbar.")
+			return
+		}
+		b.tippenSperre.Lock()
+		defer b.tippenSperre.Unlock()
+		if os.WriteFile(b.tippen+".neu", d, 0o600) != nil || os.Rename(b.tippen+".neu", b.tippen) != nil {
+			fehler(w, 500, "Auf dem Gerät ist kein Platz.")
+			return
+		}
+		antwort(w, 200, map[string]bool{"ok": true})
+	})
 	m.HandleFunc("GET /wlan", b.portal.lage)
 	m.HandleFunc("GET /wlan/seite", b.portal.zeige)
 	m.HandleFunc("POST /wlan/tat", b.portal.handle)
 	m.HandleFunc("POST /claude/frage", b.frage)
+	m.HandleFunc("POST /claude/bereit", b.claudeBereit)
+	m.HandleFunc("POST /wort/claude", b.wortClaude)
 	m.HandleFunc("POST /claude/uebernehmen", b.uebernehmen)
 	m.HandleFunc("POST /ablegen", b.ablegen)
 	m.HandleFunc("POST /post/senden", b.mailSenden)
@@ -233,10 +261,26 @@ func (b *bote) live(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s == 200 {
-		b.vorrat.lege(p, d)
+		if merkbar(r) {
+			b.vorrat.lege(p, d)
+		}
 		b.schlange.wecke()
 	}
 	roh(w, s, d)
+}
+
+// merkbar: Abfragen, die jedes Mal anders heißen oder nie aus dem Vorrat gelesen werden, blieben sonst liegen.
+func merkbar(r *http.Request) bool {
+	if r.URL.Query().Get("suche") != "" {
+		return false
+	}
+	switch r.PathValue("pfad") {
+	case "nachrichten/warten", "nachrichten/bild":
+		return false
+	case "nachrichten/chat":
+		return r.URL.Query().Get("vor") == ""
+	}
+	return true
 }
 
 func (b *bote) ausVorrat(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +293,7 @@ func (b *bote) ausVorrat(w http.ResponseWriter, r *http.Request) {
 	roh(w, 200, d)
 }
 
-var aufschiebbar = map[string]bool{"kalender": true, "post/antwort": true, "post/neu": true, "post/gelesen": true, "post/verschieben": true, "anki/antwort": true}
+var aufschiebbar = map[string]bool{"kalender": true, "post/antwort": true, "post/neu": true, "post/gelesen": true, "post/verschieben": true, "anki/antwort": true, "anki/weglegen": true, "wort/karte": true}
 
 func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 	p := r.PathValue("pfad")
@@ -258,7 +302,7 @@ func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 		fehler(w, 400, "Der Auftrag ist unlesbar.")
 		return
 	}
-	if p == "anki/antwort" {
+	if p == "anki/antwort" || p == "anki/weglegen" {
 		b.vorrat.ohneKarte(d)
 	}
 	b.gibAb(w, r, wartend{Pfad: p, Kennung: kennung(r), Daten: d})
@@ -322,6 +366,9 @@ func (b *bote) mailSenden(w http.ResponseWriter, r *http.Request) {
 			ID  string `json:"id"`
 			Art string `json:"art"`
 		} `json:"anhaenge"`
+		Alle    bool            `json:"alle"`   // allen antworten
+		Weiter  string          `json:"weiter"` // diese Mail weiterleiten, mit ihren Anhängen Nr. Mit
+		Mit     []int           `json:"mit"`
 		Entwurf json.RawMessage `json:"entwurf"`
 	}
 	if json.NewDecoder(r.Body).Decode(&q) != nil {
@@ -344,8 +391,11 @@ func (b *bote) mailSenden(w http.ResponseWriter, r *http.Request) {
 	}()
 	aus := bufio.NewWriter(f)
 	p, o := "post/neu", map[string]any{"an": q.An, "betreff": q.Betreff, "text": q.Text}
+	if q.Weiter != "" {
+		o["weiter"], o["mit"] = q.Weiter, q.Mit
+	}
 	if q.ID != "" {
-		p, o = "post/antwort", map[string]any{"id": q.ID, "text": q.Text}
+		p, o = "post/antwort", map[string]any{"id": q.ID, "text": q.Text, "alle": q.Alle}
 	}
 	d, _ := json.Marshal(o)
 	aus.Write(d[:len(d)-1])
@@ -418,7 +468,27 @@ func (b *bote) frage(w http.ResponseWriter, r *http.Request) {
 	if q.Dokument != nil && strings.HasPrefix(*q.Dokument, "lexikon:") {
 		o["dokument"] = map[string]string{"id": *q.Dokument} // den Artikel hat die Zentrale selbst
 	} else if q.Dokument != nil && *q.Dokument != "" {
-		d, err := b.dok.seiten(*q.Dokument, false)
+		var d any
+		m, err := b.dok.erlaubt(*q.Dokument, false)
+		if i, weg := os.Stat(b.dok.pdf(*q.Dokument)); err == nil && weg == nil {
+			if i.Size() > groesstesPDF {
+				fehler(w, 422, "Dieses PDF ist größer als 60 MB.")
+				return
+			}
+			var s int
+			var a []byte
+			if s, a, err = b.pdfHinauf(r.Context(), *q.Dokument); err != nil {
+				ohneNetz(w)
+				return
+			}
+			if s != 200 {
+				roh(w, s, a)
+				return
+			}
+			d, err = b.pdfFrage(*q.Dokument, m)
+		} else if err == nil {
+			d, err = b.dok.seiten(*q.Dokument, false)
+		}
 		if err != nil {
 			fehler(w, 409, "Dieser Text ist nicht lesbar.")
 			return

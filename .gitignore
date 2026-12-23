@@ -16,3 +16,5 @@ mac/sicherung/
 mac/*.json
 mac/*.log
 mac/.s*
+# baut das Dockerfile
+zentrale/fremdwoerter.db

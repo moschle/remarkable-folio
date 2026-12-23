@@ -53,7 +53,7 @@ AFFECT /qml/device/view/navigator/Sidebar.qml
             LOCATE AFTER ArkControls.SidebarItem#filterMyFiles
             INSERT {
                 Repeater {
-                    model: [["kalender", "Kalender", "qrc:/ark/icons/calendar"], ["post", "Mail", "/home/root/folio/seiten/mail.svg"], ["claude", "Claude", "/home/root/folio/seiten/claude.svg"], ["anki", "Anki", "qrc:/ark/icons/cards_three_image"], ["fachtexte", "Fachtexte", "qrc:/ark/icons/open_book"], ["lexikon", "Lexikon", "qrc:/ark/icons/lens"]].concat(root.folioMitWlan ? [["wlan", "WLAN-Anmeldung", "qrc:/ark/icons/globe"]] : [])
+                    model: [["kalender", "Kalender", "qrc:/ark/icons/calendar"], ["post", "Mail", "/home/root/folio/seiten/mail.svg"], ["nachrichten", "Nachrichten", "qrc:/ark/icons/send"], ["claude", "Claude", "/home/root/folio/seiten/claude.svg"], ["anki", "Anki", "qrc:/ark/icons/cards_three_image"], ["fachtexte", "Fachtexte", "qrc:/ark/icons/open_book"], ["lexikon", "Lexikon", "qrc:/ark/icons/lens"], ["tippen", "Tippen", "qrc:/ark/icons/keyboard"]].concat(root.folioMitWlan ? [["wlan", "WLAN-Anmeldung", "qrc:/ark/icons/globe"]] : [])
                     delegate: ArkControls.SidebarItem {
                         required property var modelData
                         objectName: "folio-" + modelData[0]
@@ -232,5 +232,198 @@ AFFECT /qml/device/view/documentview/DocumentView.qml
                 }
             }
         }
+    END TRAVERSE
+END AFFECT
+
+; Nachschlagen (Nachschlag.qml): langer Druck auf ein Wort in PDFs und E-Books. Auswahl und Griffe sind die des Originals.
+AFFECT /qml/device/view/documentview/SceneViewGestures.qml
+    TRAVERSE TouchArea#touchArea
+        LOCATE AFTER ALL
+        INSERT {
+            // Der Filter bricht nach einer Viertelsekunde ab (onCancel), pressAndHold kommt nie. Deshalb eine eigene Uhr.
+            Timer {
+                id: folioHalteUhr
+                property point ort
+                interval: 400     // press kommt 0,1 s nach dem Aufsetzen
+                onTriggered: {
+                    const weit = Math.max(Math.abs(rightPageGesture.swipedLength || 0), Math.abs(leftPageGesture.swipedLength || 0),
+                                          Math.abs(jumpDownGesture.swipedLength || 0), Math.abs(jumpUpGesture.swipedLength || 0));
+                    if (!touchArea.userIsActive || touchArea.activeFilter || touchArea.gesturesBlocked
+                            || weit > 0.3 * touchArea.pixelsPerCm || !controller || !tileManager)
+                        return;
+                    touchMultipleClickTimeout.stop();
+                    touchMultipleClickTimeout.reset();
+                    view.folioHalten = Date.now();
+                    const punkt = tileManager.viewToScene(ort);
+                    touchArea.cancelSequence();     // das Loslassen ist kein Tipp mehr
+                    controller.selectGlyphWordAtPoint(punkt);
+                }
+            }
+            Connections {
+                target: touchClick
+                function onPress(pos) {
+                    if (!view || !view.usesPdfTextSelection || textMode)
+                        return;
+                    // folio-links.qmd greift auch neben Verweisen: dort soll langes Drücken trotzdem nachschlagen
+                    if (touchClick.linkPressed && (touchClick.linkedPage < 0 || controller.linkAt(tileManager.viewToScene(pos)).valid))
+                        return;
+                    folioHalteUhr.ort = pos;
+                    folioHalteUhr.restart();
+                }
+                function onClick() { folioHalteUhr.stop(); }
+            }
+            Connections {
+                target: touchArea
+                function onUserIsActiveChanged() {
+                    if (!touchArea.userIsActive)
+                        folioHalteUhr.stop();
+                }
+            }
+        }
+    END TRAVERSE
+END AFFECT
+
+AFFECT /qml/device/view/documentview/DeviceSceneView.qml
+    TRAVERSE FocusScope#root
+        LOCATE BEFORE pageId
+        INSERT {
+            property double folioHalten: 0
+            readonly property var folioNachschlag: folioNach.item
+        }
+        LOCATE AFTER ALL
+        INSERT {
+            Loader {
+                id: folioNach
+                anchors.fill: parent
+                asynchronous: true
+                active: root.document !== null && root.usesPdfTextSelection
+                source: "file:///home/root/folio/seiten/Nachschlag.qml"
+                onLoaded: {
+                    item.dokument = Qt.binding(() => root.document ? root.document.id : "gesperrt");
+                    item.werk = Qt.binding(() => root.document ? root.document.visibleName : "");
+                    item.platz = Qt.binding(() => root.availableSceneRect);
+                }
+                Connections {
+                    target: folioNach.item
+                    function onGeschlossen() { root.endItemSelection(); }
+                }
+                Connections {
+                    target: pdfTextSelectionRoot
+                    function onActiveChanged() {
+                        if (!pdfTextSelectionRoot.active && folioNach.item)
+                            folioNach.item.zu();
+                    }
+                }
+                // Der Stift schreibt sonst durch die Karte hindurch auf die Seite
+                PenInputBlocker {
+                    readonly property var tafel: folioNach.item ? folioNach.item.tafel : null
+                    x: tafel ? tafel.x : 0
+                    y: tafel ? tafel.y : 0
+                    width: tafel ? tafel.width : 0
+                    height: tafel ? tafel.height : 0
+                    visible: tafel !== null && tafel.visible
+                    enabled: visible
+                    manager: root.penInput.surfaceManager
+                }
+            }
+        }
+    END TRAVERSE
+END AFFECT
+
+AFFECT /qml/device/view/documentview/PdfTextSelectionHandler.qml
+    TRAVERSE Item#root
+        RENAME applyGlyphSelection TO applyGlyphSelectionOriginal
+        LOCATE AFTER ALL
+        INSERT {
+            readonly property var folioWirt: {
+                for (let p = root.parent; p; p = p.parent)
+                    if (p.folioHalten !== undefined)
+                        return p;
+                return null;
+            }
+            readonly property bool folioAuf: !!folioWirt && !!folioWirt.folioNachschlag && folioWirt.folioNachschlag.offen
+            property bool folioGewollt: false     // diese Auswahl schlägt nach
+            property double folioFragt: 0         // wann der Text ringsum angefragt wurde, 0: keine Antwort offen
+            property point folioStart
+            property point folioEnde
+            property real folioHoch: 0
+            property int folioVon: 0
+            property int folioBis: 0
+
+            function applyGlyphSelection(areas, text, startIndex, endIndex, startHandlePos, endHandlePos) {
+                const gehalten = !!folioWirt && Date.now() - folioWirt.folioHalten < 1500;
+                const frei = !pdfHandleManager.dragging && !root.gestureActive && !gehalten;
+                if (frei && Date.now() - folioFragt < 4000) {
+                    // Die Antwort kann auf vollen Seiten spät kommen, auch nach dem Schließen. Sie wird nie zur Auswahl.
+                    folioFragt = 0;
+                    folioFrist.stop();
+                    // Bei Wasserzeichen trifft der Bereich ringsum manchmal ganz anderen Text
+                    const passt = areas.length > 0 && startIndex <= folioVon && endIndex >= folioBis;
+                    if (root._selectedText !== "" && (passt || !folioAuf))
+                        folioZeige(passt ? text : "");
+                    return;
+                }
+                folioFragt = 0;
+                folioFrist.stop();
+                if (root._selectedText === "" || root.gestureActive)
+                    folioGewollt = false;
+                applyGlyphSelectionOriginal(areas, text, startIndex, endIndex, startHandlePos, endHandlePos);
+                if (areas.length === 0)
+                    return;
+                folioStart = startHandlePos;
+                folioEnde = endHandlePos;
+                folioHoch = areas[0].height;
+                folioVon = startIndex;
+                folioBis = endIndex;
+                if (gehalten)
+                    folioGewollt = true;
+                if (folioWirt)
+                    folioWirt.folioHalten = 0;
+                if (folioGewollt)
+                    folioWarte.restart();
+            }
+            function folioNachschlagen() {
+                if (!folioWirt || !folioWirt.folioNachschlag || !root.controller)
+                    return;
+                folioGewollt = true;
+                folioFragt = Date.now();
+                folioFrist.restart();
+                root.controller.selectGlyphsFromPositions(Qt.point(folioStart.x, folioStart.y - 3 * folioHoch), Qt.point(folioEnde.x, folioEnde.y + 3 * folioHoch));
+            }
+            function folioZeige(umfeld) {
+                const r = overlay.selectionBoundingRect;
+                if (folioWirt && folioWirt.folioNachschlag && root._selectedText !== "")
+                    folioWirt.folioNachschlag.zeige(root._selectedText, umfeld, r.y, r.y + r.height);
+            }
+            Timer {
+                id: folioWarte
+                interval: pdfHandleManager.dragging ? 300 : 40
+                onTriggered: {
+                    if (pdfHandleManager.dragging)
+                        restart();
+                    else
+                        root.folioNachschlagen();
+                }
+            }
+            Timer {
+                id: folioFrist
+                interval: 1200
+                onTriggered: root.folioZeige("")
+            }
+        }
+        TRAVERSE SelectionContextualMenu#selectionMenu
+            REPLACE visible WITH {
+                visible: root._menuReady && !pdfHandleManager.dragging && !root.folioAuf
+            }
+            LOCATE AFTER ALL
+            INSERT {
+                ArkControls.ContextualMenu.Button {
+                    focusPolicy: Qt.NoFocus
+                    type: selectionMenu.type
+                    iconSource: "qrc:/ark/icons/lens"
+                    onClicked: root.folioNachschlagen()
+                }
+            }
+        END TRAVERSE
     END TRAVERSE
 END AFFECT

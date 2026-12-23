@@ -5,16 +5,21 @@ FocusScope {
     id: sch
     required property Stil stil
     required property Netz netz
+    required property Persisch persisch
     property string antwortAuf             // id der Mail, leer: neue Mail
+    property bool alle: false              // Antwort an alle Beteiligten
+    property string weiter                 // id der Mail, die weitergeleitet wird
+    property string fach                   // unter diesem Namen liegt der Entwurf
     property string titel
     property string adresse                // Antwort: wohin, neu: von wo
     property bool signiert: false
     property var adressen: []              // [{ name, adresse }], die häufigsten zuerst
-    property var anhaenge: []              // [{ id, name, art: "text"|"pdf", als: "pdf"|"docx", groesse }]
+    property var anhaenge: []              // [{ id, name, art: "text"|"pdf"|"mail", als: "pdf"|"docx", groesse }], "mail": mit nr aus der weitergeleiteten
     property bool waehlt: false
     property string lage: ""
     property string satz: ""
     signal zu(var entwurf)
+    signal verwirf(var entwurf)
     signal hinaus(string wie, string hinweis)
 
     readonly property bool frisch: antwortAuf === ""
@@ -31,7 +36,8 @@ FocusScope {
         else feld.forceActiveFocus()
     }
     // Während die Mail hinausgeht, bleibt die Seite stehen: sonst käme die Bestätigung nie an und sie ginge ein zweites Mal hinaus
-    function schliesse() { if (lage !== "wartet") zu({ an: anfeld.text, betreff: betrefffeld.text, text: feld.text, anhaenge: anhaenge }) }
+    function entwurf() { return { fach: fach, an: anfeld.text, betreff: betrefffeld.text, text: feld.text, anhaenge: anhaenge } }
+    function schliesse() { if (lage !== "wartet") zu(entwurf()) }
     function klage(t, wohin) { lage = "fehler"; satz = t; if (wohin) wohin.forceActiveFocus() }
     function los() {
         if (lage === "wartet") return
@@ -40,13 +46,17 @@ FocusScope {
             if (!ziele.length) return klage("", anfeld)
             for (const z of ziele) if (!form.test(z)) return klage(z, anfeld)
         }
-        if (!feld.text.trim() && !anhaenge.length) return klage("", feld)
+        if (!feld.text.trim() && !anhaenge.length && !weiter) return klage("", feld)
         lage = "wartet"
         satz = ""
-        const o = { text: feld.text.trim(), anhaenge: anhaenge.map(function(a) { return { id: a.id, art: a.als } }) }
-        o.entwurf = { an: anfeld.text, betreff: betrefffeld.text, text: feld.text, anhaenge: anhaenge }   // kommt zurück, falls die Mail später abgelehnt wird
+        const o = { text: feld.text.trim(), anhaenge: anhaenge.filter(function(a) { return a.art !== "mail" }).map(function(a) { return { id: a.id, art: a.als } }) }
+        o.entwurf = entwurf()   // kommt zurück, falls die Mail später abgelehnt wird
         if (frisch) { o.an = ziele.join(", "); o.betreff = betrefffeld.text.trim() }
-        else o.id = o.entwurf.id = antwortAuf
+        else { o.id = antwortAuf; o.alle = alle }
+        if (weiter) {
+            o.weiter = weiter
+            o.mit = anhaenge.filter(function(a) { return a.art === "mail" }).map(function(a) { return a.nr })
+        }
         netz.sende("/post/senden", o, function(s, a) {
             if (!sch) return
             if (s === 200 || s === 202) { sch.lage = ""; sch.hinaus(s === 202 ? "wartet" : "ok", a && a.hinweis ? a.hinweis : "") }
@@ -134,6 +144,7 @@ FocusScope {
                 font.family: sch.stil.schrift(text, sch.stil.sans)
                 font.pixelSize: 32
                 cursorDelegate: Rectangle { width: 2; color: "black"; visible: ein.activeFocus }
+                Keys.onPressed: function(ev) { ev.accepted = zeile.name !== "An" && sch.persisch.taste(ev, ein) }
                 onTextChanged: { schnell.tippt(); if (sch.lage === "fehler") sch.lage = "" }
             }
         }
@@ -143,14 +154,19 @@ FocusScope {
     Kopf {
         id: oben
         stil: sch.stil
-        symbol: sch.signiert ? "calligraphy_pen" : sch.frisch ? "text_edit" : "arrow_bend_up_left"   // Feder: geht mit Signatur hinaus
+        symbol: sch.signiert ? "calligraphy_pen" : sch.weiter ? "arrow_bend_up_right" : sch.frisch ? "text_edit" : "arrow_bend_up_left"   // Feder: geht mit Signatur hinaus
         titel: sch.titel
-        neben: sch.lage === "fehler" && sch.satz ? sch.satz : sch.adresse
+        neben: sch.persisch.satz ? sch.persisch.satz : sch.lage === "fehler" && sch.satz ? sch.satz : sch.adresse
         lage: sch.lage
-        taten: [{ s: "arrow_left", n: "zu", aus: sch.lage === "wartet" }, { s: "page_add", n: "anhang", aus: sch.lage === "wartet" }, { s: "send", n: "los", aus: sch.lage === "wartet" }]
+        gewaehlt: sch.persisch.an ? "tasten" : ""
+        eingabe: function() { if (!anzeile.activeFocus && !betreffzeile.activeFocus) feld.forceActiveFocus() }
+        taten: [{ s: "arrow_left", n: "zu", aus: sch.lage === "wartet" }, { s: "trashcan", n: "verwirf", aus: sch.lage === "wartet" }, { s: sch.persisch.laeuft ? "clock" : "language", n: "schrift" }, { s: "keyboard", n: "tasten", z: "فا" }, { s: "page_add", n: "anhang", aus: sch.lage === "wartet" }, { s: "send", n: "los", aus: sch.lage === "wartet" }]
         onTat: function(n) {
             if (n === "los") sch.los()
+            else if (n === "verwirf") sch.verwirf(sch.entwurf())
             else if (n === "anhang") sch.waehle()
+            else if (n === "schrift") { feld.forceActiveFocus(); sch.persisch.wandle(feld) }
+            else if (n === "tasten") sch.persisch.schalte()
             else sch.schliesse()
         }
     }
@@ -225,7 +241,7 @@ FocusScope {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: marke.modelData.als === "docx" ? "Word" : "PDF"
+                            text: marke.modelData.art === "mail" ? marke.modelData.als.toUpperCase() : marke.modelData.als === "docx" ? "Word" : "PDF"
                             font.family: stil.sans
                             font.pixelSize: stil.klein
                             font.underline: marke.modelData.art === "text"
@@ -244,7 +260,7 @@ FocusScope {
         y: angaben.y + (angaben.height > 0 ? angaben.height : 0) + (sch.frisch || sch.anhaenge.length ? 28 : 40)
         width: angaben.width
         readonly property int zh: Math.max(30, Math.round(feld.cursorRectangle.height))
-        height: Math.max(1, Math.floor((parent.height - y - stil.fuss) / zh)) * zh
+        height: Math.max(1, Math.floor((parent.height - y - (spicker.visible ? spicker.height + 48 : stil.fuss)) / zh)) * zh
         clip: true
         Zeichenart { id: art; anchors.fill: parent }
         MouseArea { anchors.fill: parent; onClicked: feld.forceActiveFocus() }
@@ -260,11 +276,22 @@ FocusScope {
             cursorDelegate: Rectangle { width: 2; color: "black"; visible: feld.activeFocus }
             onTextChanged: { art.tippt(); if (sch.lage === "fehler") sch.lage = "" }
             Keys.onPressed: function(ev) {
-                if ((ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) && stil.strg(ev)) { sch.los(); ev.accepted = true }
+                if (sch.persisch.taste(ev, feld)) ev.accepted = true
+                else if ((ev.key === Qt.Key_Return || ev.key === Qt.Key_Enter) && stil.strg(ev)) { sch.los(); ev.accepted = true }
                 else if (ev.key === Qt.Key_D && stil.strg(ev)) { sch.waehle(); ev.accepted = true }
                 else if (sch.frisch && (ev.key === Qt.Key_Backtab || ev.key === Qt.Key_Up && feld.cursorRectangle.y < 1)) { betrefffeld.forceActiveFocus(); ev.accepted = true }
             }
         }
+    }
+    Tastatur {
+        id: spicker
+        visible: sch.persisch.spicker && !sch.waehlt
+        stil: sch.stil
+        width: Math.min(1240, parent.width - 2 * stil.rand)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 16
+        onGetippt: function(z) { feld.forceActiveFocus(); sch.persisch.setzeEin(feld, z) }
     }
     Rectangle {
         visible: sch.vorschlaege.length > 0

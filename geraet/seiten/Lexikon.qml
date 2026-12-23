@@ -5,6 +5,7 @@ FocusScope {
     id: lx
     required property Stil stil
     required property Netz netz
+    required property Persisch persisch
     property bool aktiv: false
     signal schliessen()
     signal frage(var dokument)
@@ -25,7 +26,7 @@ FocusScope {
     property int teil: 0
     property int kap: 0
 
-    readonly property int je: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss) / 112))
+    readonly property int je: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss - (spicker.visible ? spicker.height : 0)) / 112))
     readonly property int seite: Math.floor(sel / je)
     readonly property int seiten: Math.max(1, Math.ceil(treffer.length / je))
 
@@ -164,6 +165,7 @@ FocusScope {
         Kopf {
             stil: lx.stil
             titel: "Lexikon"
+            eingabe: function() { feld.forceActiveFocus() }
             neben: lx.lage === "fehler" ? lx.satz : ""
             lage: lx.lage
             taten: [{ s: "chevron_left", n: "vor", aus: lx.seite <= 0 }, { s: "chevron_right", n: "nach", aus: lx.seite >= lx.seiten - 1 }]
@@ -178,7 +180,7 @@ FocusScope {
             Image { anchors.verticalCenter: parent.verticalCenter; source: "qrc:/ark/icons/lens"; sourceSize.width: 40; sourceSize.height: 40 }
             Item {
                 x: 64
-                width: parent.width - x - 100
+                width: parent.width - x - 276
                 height: parent.height
                 clip: true
                 Zeichenart { id: schnell; anchors.fill: parent }
@@ -194,6 +196,7 @@ FocusScope {
                     Keys.onPressed: function(ev) {
                         const k = lx.stil.taste(ev)
                         ev.accepted = true
+                        if (!(lx.stil.strg(ev) && ev.key === Qt.Key_P) && lx.persisch.taste(ev, feld)) return
                         if (k === Qt.Key_Return || k === Qt.Key_Enter) lx.los()
                         else if (k === Qt.Key_Down || k === Qt.Key_Tab) lx.waehle(lx.sel + 1)
                         else if (k === Qt.Key_Up || k === Qt.Key_Backtab) lx.waehle(lx.sel - 1)
@@ -202,6 +205,23 @@ FocusScope {
                         else ev.accepted = false
                     }
                 }
+            }
+            Knopf {
+                visible: feld.text !== "" || lx.gesucht !== ""
+                anchors.right: parent.right
+                anchors.rightMargin: 156
+                anchors.verticalCenter: parent.verticalCenter
+                symbol: "x"
+                onGetippt: { feld.text = ""; lx.suche("") }
+            }
+            Knopf {
+                anchors.right: parent.right
+                anchors.rightMargin: 68
+                anchors.verticalCenter: parent.verticalCenter
+                symbol: "keyboard"
+                zusatz: "فا"
+                gewaehlt: lx.persisch.an
+                onGetippt: { feld.forceActiveFocus(); lx.persisch.schalte() }
             }
             Knopf {
                 anchors.right: parent.right
@@ -283,6 +303,17 @@ FocusScope {
             color: stil.grau
             font.family: stil.sans; font.pixelSize: stil.klein
         }
+    }
+
+    Tastatur {
+        id: spicker
+        visible: lx.persisch.spicker && lx.ansicht === "suche"
+        stil: lx.stil
+        width: Math.min(1240, parent.width - 2 * stil.rand)
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: stil.fuss
+        onGetippt: function(z) { feld.forceActiveFocus(); lx.persisch.setzeEin(feld, z) }
     }
 
     // ---------------------------------------------------------------- Artikel

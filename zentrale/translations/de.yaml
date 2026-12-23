@@ -36,6 +36,12 @@ configuration:
   claude_schluessel:
     name: Claude-Schlüssel
     description: API-Schlüssel von Anthropic. Leer lässt den Bereich aus.
+  nachrichten_adresse:
+    name: Nachrichten-Server
+    description: "Adresse des mp02-gateway, zum Beispiel https://nachrichten.example. Leer lässt den Bereich aus."
+  nachrichten_schluessel:
+    name: Schlüssel für die Nachrichten
+    description: Er öffnet alle Chats lesend und schreibend.
   claude_minuten:
     name: Claude-Minuten am Tag
   claude_von:

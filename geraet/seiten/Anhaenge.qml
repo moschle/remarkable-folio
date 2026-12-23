@@ -10,6 +10,7 @@ FocusScope {
     property int sel: 0
     property string lage: "wartet"
     signal fertig(var liste)
+    property var vorher: []
 
     readonly property int hoechstens: 18 * 1048576
     readonly property int je: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss) / 104))
@@ -25,7 +26,7 @@ FocusScope {
     readonly property real summe: gewaehlt.reduce(function(s, a) { return s + (a.groesse || 0) }, 0)
     onTrefferChanged: sel = 0
 
-    Component.onCompleted: lade()
+    Component.onCompleted: { vorher = gewaehlt; lade() }
     function lade() {
         lage = "wartet"
         netz.hole("/dokumente?pdf=1", function(s, o) {
@@ -63,14 +64,15 @@ FocusScope {
     Kopf {
         stil: wahl.stil
         symbol: "page_add"
-        titel: wahl.gewaehlt.length ? "" + wahl.gewaehlt.length : ""
+        eingabe: function() { suche.forceActiveFocus() }
+        titel: wahl.gewaehlt.length ? wahl.gewaehlt.length + " gewählt" : "Anhänge"
         neben: wahl.summe > 0 ? wahl.mb(wahl.summe) + (wahl.summe > wahl.hoechstens ? " / 18 MB" : "") : ""
         lage: wahl.summe > wahl.hoechstens ? "fehler" : wahl.lage
-        taten: [{ s: "chevron_left", n: "vor", aus: wahl.seite === 0 }, { s: "chevron_right", n: "nach", aus: wahl.seite >= wahl.seiten - 1 }, { s: "checkmark", n: "fertig" }]
+        taten: [{ s: "arrow_left", n: "zu" }, { s: "chevron_left", n: "vor", aus: wahl.seite === 0 }, { s: "chevron_right", n: "nach", aus: wahl.seite >= wahl.seiten - 1 }, { s: "checkmark", n: "fertig" }]
         onTat: function(n) {
             if (n === "vor") wahl.geh(-wahl.je)
             else if (n === "nach") wahl.geh(wahl.je)
-            else wahl.fertig(wahl.gewaehlt)
+            else wahl.fertig(n === "zu" ? wahl.vorher : wahl.gewaehlt)
         }
     }
     Item {
@@ -95,7 +97,8 @@ FocusScope {
             Keys.onPressed: function(ev) {
                 ev.accepted = true
                 const k = stil.taste(ev)
-                if (k === Qt.Key_Escape || (k === Qt.Key_Return || k === Qt.Key_Enter) && stil.strg(ev)) wahl.fertig(wahl.gewaehlt)
+                if (k === Qt.Key_Escape) wahl.fertig(wahl.vorher)
+                else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && stil.strg(ev)) wahl.fertig(wahl.gewaehlt)
                 else if (k === Qt.Key_Return || k === Qt.Key_Enter) wahl.schalte(wahl.sel)
                 else if (k === Qt.Key_Down || k === Qt.Key_Tab) wahl.geh(1)
                 else if (k === Qt.Key_Up || k === Qt.Key_Backtab) wahl.geh(-1)

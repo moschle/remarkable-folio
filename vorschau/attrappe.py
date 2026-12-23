@@ -4,6 +4,7 @@
     python3 attrappe.py            läuft allein, Lage über GET /_lage?fall=voll&netz=0&vorrat=1&claude=zu
 """
 import json, threading, datetime, base64
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -14,7 +15,7 @@ LAGE = {"fall": "normal",      # normal | leer | voll | einrichten | fehler
         "langsam": 0.0}
 AUFTRAEGE = []                 # (pfad, kennung, daten) aller POST
 ANFRAGEN = []                  # Pfade aller GET
-ZUSTAND = {"termine": [], "claude": None, "denkt_bis": 0, "anki": 0, "wlan": 0}
+ZUSTAND = {"termine": [], "claude": None, "denkt_bis": 0, "anki": 0, "wlan": 0, "version": 5, "gesendet": []}
 # Teile einer erfundenen Anmeldeseite, wie der Bote sie liefert (portal.go)
 WLAN = [{"art": "text", "text": "Willkommen im WLAN der Bibliothek", "id": 0},
         {"art": "text", "text": "Bitte melden Sie sich mit Ihrer Ausweisnummer an. Die Verbindung gilt bis zum Ende des Tages und endet, wenn das Gerät länger als zwei Stunden nicht benutzt wird.", "id": 0},
@@ -50,9 +51,27 @@ def lexikon(q):
     return {"treffer": [dict(zip(("id", "titel", "quelle", "zusatz"), t)) for t in treffer], "fehler": ["Docupedia-Zeitgeschichte"] if q == "nur" else []}
 
 
+CHATS = [("!a:k", "Narges", "می‌خوام فردا ببینمت، وقت داری؟", 2, False), ("!b:k", "گروه شعر", "Bild", 0, False),
+         ("!c:k", "Jonas Richter", "Bis Sonntag!", 0, False), ("!d:k", "Farhod", "сипос", 0, False), ("!e:k", "Alter Verein", "Danke", 0, True)]
+
+
+def nachrichten(p, q):
+    if p == "nachrichten":
+        return {"version": ZUSTAND["version"], "chats": [] if LAGE["fall"] == "leer" else [
+            {"id": i, "name": n, "dienst": "telegram", "zeile": z, "zeit": tag(datetime.date.today()) + "T09:12", "neu": u, "archiv": a} for i, n, z, u, a in CHATS]}
+    heute = tag(datetime.date.today())
+    def m(nr, uhr, von, text, r=True, **mehr): return {"id": f"${nr}", "zeit": f"{heute}T{uhr}", "von": von, "ich": not von, "art": "text", "text": text, "rtl": r} | mehr
+    if q.get("vor"):
+        return {"vor": "", "nachrichten": [m(f"alt{i}", "07:10", "Narges" if i % 3 else "", f"Ältere Nachricht {i}", False) for i in range(20)]}
+    return {"vor": "t1", "nachrichten": [
+        m(1, "08:40", "Narges", "سلام عزیزم، خوبی؟ دیروز خیلی منتظرت بودم ولی نیومدی."), m(2, "08:52", "", "سلام! ببخشید، گرفتار بودم."),
+        m(3, "08:53", "", "Kommst du am Freitag mit dem Zug um 18:42?", False), m(4, "09:01", "Narges", "", False, art="sprache", dauer="0:12"),
+        m(5, "09:02", "Narges", "", False, art="bild"), m(6, "09:12", "Narges", "می‌خوام فردا ببینمت، وقت داری؟")] + ZUSTAND["gesendet"]}
+
+
 def setze(**kw):
     LAGE.update(kw)
-    ZUSTAND.update(termine=[], claude=None, denkt_bis=0, anki=0)
+    ZUSTAND.update(termine=[], claude=None, denkt_bis=0, anki=0, version=5, gesendet=[])
     del AUFTRAEGE[:]
     del ANFRAGEN[:]
 
@@ -63,6 +82,9 @@ def tag(d): return d.strftime("%Y-%m-%d")
 def kalender(von, bis):
     fall = LAGE["fall"]
     mo = datetime.date.fromisoformat(von)
+    if (datetime.date.fromisoformat(bis) - mo).days == 41:      # Monatsübersicht: sechs Wochen am Stück
+        w = [kalender(tag(mo + datetime.timedelta(days=7 * i)), tag(mo + datetime.timedelta(days=7 * i + 6))) for i in range(6)]
+        return w[0] | {"termine": [t for x in w for t in x["termine"]]}
     T = lambda n: tag(mo + datetime.timedelta(days=n))
     namen = ["Privat", "Uni", "Verein"]
     if fall == "leer":
@@ -127,7 +149,12 @@ MAILS = [
 ]
 
 
-def post_liste(seite, ordner="eingang"):
+ARCHIV = [{"id": f"2026-12-2{i}_101500_ab1{i}", "titel": t, "zeile": z, "zeit": f"2026-12-2{i}T10:15"} for i, t, z in (
+    (2, "Stimmt die Datierung der Handschrift?", "Nur für die Lagen 1 bis 3. Für die späteren fehlt ein Beleg."),
+    (1, "Was heißt دانشگاه?", "Universität, wörtlich „Ort des Wissens“."), (0, "Fasse Kapitel 3 zusammen", "Das Kapitel beschreibt den Einband."))]
+
+
+def post_liste(seite, ordner="eingang", suche=""):
     fall = LAGE["fall"]
     if fall == "leer":
         return {"stand": "2026-12-22T16:31", "mails": [], "seiten": 1, "fehler": []}
@@ -142,8 +169,10 @@ def post_liste(seite, ordner="eingang"):
         mails.append({"id": id, "konto": konto, "von": von, "adresse": adr, "betreff": betr, "zeit": zeit(z), "neu": neu, "anhang": anh})
     if seite == 3:
         mails = mails[:4]
-    fort = {a[2]["id"] for a in AUFTRAEGE if a[0] == "/z/post/verschieben"}
+    fort = {i for a in AUFTRAEGE if a[0] == "/z/post/verschieben" for i in a[2]["ids"]}
     mails = [m for m in mails if m["id"] not in fort]
+    if suche:
+        return {"stand": "", "mails": [m for m in mails if suche.lower() in (m["von"] + m["betreff"]).lower()], "seiten": 1, "fehler": []}
     if ordner != "eingang":
         return {"stand": "2026-12-22T16:31", "mails": [m | {"id": m["id"] + "-" + ordner} for m in mails[4:7]], "seiten": 1, "fehler": []}
     return {"stand": "2026-12-22T16:31", "mails": mails, "seiten": 3, "fehler": ["Verein"] if fall == "voll" else []}
@@ -181,6 +210,7 @@ def post_mail(id):
         del o["von"]; o["absaetze"] = [{"text": "Ihre Jahresabrechnung 2026 steht im Kundenportal bereit.", "rtl": False}]
         del o["anhaenge"]
     else:
+        o["alle"] = ["kollege@uni.example", "lesesaal@ub.example"]
         o["absaetze"] = [{"text": "Guten Tag,", "rtl": False},
                          {"text": "der bestellte Band liegt ab morgen im Lesesaal für Sie bereit. Er darf nicht außer Haus gegeben werden. Das gewünschte Kapitel haben wir für Sie gescannt und dieser Nachricht beigefügt.", "rtl": False},
                          {"text": "Die Leihfrist beträgt vier Wochen. Eine Verlängerung ist einmal möglich, wenn keine Vormerkung vorliegt.", "rtl": False},
@@ -227,13 +257,21 @@ DOKUMENTE = [{"id": f"d{i}", "name": n, "ordner": o, "geaendert": g} for i, (n, 
     ("Brief an Oma", "Privat", "2026-12-10T20:00"), ("Rezension", "Uni", "2026-12-02T16:45"),
     ("Leseliste", "", "2026-11-30T08:00"), ("Protokoll Vorstand", "Verein", "2026-11-28T21:30"), ("Notizen Archivreise", "Dissertation", "2026-11-20T13:00")])]
 
-MIT_PDF = [d | {"art": "text"} for d in DOKUMENTE[:3]] + [
+DOKUMENTE = [d | {"art": "text"} for d in DOKUMENTE]
+MIT_PDF = DOKUMENTE[:3] + [
     {"id": "p1", "name": "Druckfahnen Kapitel 3", "ordner": "Dissertation", "geaendert": "2026-12-20T09:00", "art": "pdf", "groesse": 3_400_000},
     {"id": "p2", "name": "Scan der ganzen Handschrift", "ordner": "Fachtexte", "geaendert": "2026-12-19T09:00", "art": "pdf", "groesse": 17_000_000},
-] + [d | {"art": "text"} for d in DOKUMENTE[3:]]
+] + DOKUMENTE[3:]
 ADRESSEN = [{"name": n, "adresse": a} for n, a in [
     ("Prof. Dr. Henriette Albrecht-Wiesengrund", "albrecht@uni.example"), ("Jonas Richter", "jonas@chor.example"), ("", "fernleihe@ub.example"),
     ("نرگس", "narges@post.example"), ("Anna Müller", "anna.mueller@post.example"), ("Institut", "sekretariat@uni.example")]]
+
+def _bild(name):
+    """Kartenseiten, wie die Zentrale sie zeichnet (vorschau/karten, erzeugt von karten_malen.py)."""
+    roh = (Path(__file__).parent / "karten" / f"{name}.png").read_bytes()
+    return {"text": name, "rtl": False, "gross": False, "bild": "data:image/png;base64," + base64.b64encode(roh).decode(),
+            "b": int.from_bytes(roh[16:20], "big"), "h": int.from_bytes(roh[20:24], "big")}
+
 
 KARTEN = [
     {"id": 1, "frage": [{"text": "کِتابخانه", "rtl": True, "gross": True}, {"text": "کِتابخانه اِمروز بَسته اَست.", "rtl": True, "gross": False}],
@@ -249,6 +287,11 @@ KARTEN = [
      "stufen": ["10 Min.", "1 T.", "3 T.", "6 T."]},
     {"id": 5, "frage": [{"text": "Übersetze: Ich habe gestern in der Bibliothek ein sehr altes Buch über die Geschichte der persischen Dichtung gelesen.", "rtl": False, "gross": False}],
      "antwort": [{"text": "مَن دیروز دَر کِتابخانه یِک کِتابِ خِیلی قَدیمی دَربارهٔ تاریخِ شِعرِ فارسی خواندَم.", "rtl": True, "gross": True}],
+     "stufen": ["1 Min.", "10 Min.", "2 T.", "4 T."]},
+    {"id": 6, "frage": [_bild("frage")], "antwort": [_bild("loesung")], "stufen": ["1 Min.", "10 Min.", "2 T.", "4 T."]},
+    {"id": 7, "frage": [_bild("verdeckt")], "antwort": [_bild("offen")], "statt": True, "stufen": ["1 Min.", "10 Min.", "2 T.", "4 T."]},
+    {"id": 8, "frage": [{"text": "Der Kanon ist von Avicenna & Co.", "rtl": False, "gross": True, "reich": "Der <b>[...]</b> ist von <i>Avicenna</i> &amp; Co."}],
+     "antwort": [{"text": "کتاب", "rtl": True, "gross": True, "reich": "<b>کتاب</b>"}, {"text": "das Buch", "rtl": False, "gross": False, "reich": "<u>das Buch</u>"}],
      "stufen": ["1 Min.", "10 Min.", "2 T.", "4 T."]},
 ]
 
@@ -277,13 +320,22 @@ TEXTE = [("Berg 2001 Ismaili Poetry in Tajik Badakhshan: A Safavid Connection", 
 
 def antwort_get(pfad, q):
     """-> (status, objekt)"""
+    if pfad.startswith("nachrichten"):
+        if LAGE["fall"] in ("einrichten", "fehler"): return (409, {"fehler": "Nicht eingerichtet", "einrichten": True}) if LAGE["fall"] == "einrichten" else (500, {"fehler": "Interner Fehler"})
+        return 200, nachrichten(pfad, q)
     fall = LAGE["fall"]
     if fall == "einrichten":
         return 409, {"fehler": "In Home Assistant noch nicht eingerichtet", "einrichten": True}
     if fall == "fehler":
         return 500, {"fehler": "Die Zentrale meldet einen Fehler"}
+    if pfad == "kalender" and q.get("suche"):
+        w = q["suche"][0].lower()
+        return 200, {"termine": [t for t in kalender(tag(datetime.date.today() - datetime.timedelta(days=datetime.date.today().weekday())), "2099-01-01")["termine"] if w in t["titel"].lower()], "fehler": [], "kalender": []}
+    if pfad == "claude/archiv":
+        w = q.get("suche", [""])[0].lower()
+        return 200, {"gespraeche": [g for g in ARCHIV if w in (g["titel"] + g["zeile"]).lower()]}
     if pfad == "kalender": return 200, kalender(q.get("von", ["2026-12-21"])[0], q.get("bis", ["2026-12-27"])[0])
-    if pfad == "post": return 200, post_liste(int(q.get("seite", ["1"])[0]), q.get("ordner", ["eingang"])[0])
+    if pfad == "post": return 200, post_liste(int(q.get("seite", ["1"])[0]), q.get("ordner", ["eingang"])[0], q.get("suche", [""])[0])
     if pfad == "post/adressen": return 200, {"von": "robin@post.example", "signiert": True, "adressen": ADRESSEN}
     if pfad == "post/mail": return 200, post_mail(q.get("id", ["m1"])[0])
     if pfad == "claude": return 200, claude()
@@ -329,14 +381,27 @@ class Bote(BaseHTTPRequestHandler):
         if p == "/wlan/seite": return self.aus(*wlan(LAGE["fall"]))
         if p == "/fachtexte/geladen": return self.aus(200, ["Muster 1991 Beispieltitel Nummer 1"])
         if LAGE.get("zaeh") and p.startswith("/z/"): __import__("time").sleep(LAGE["zaeh"])
+        if p == "/tippen": return self.aus(200, LAGE.get("tippen") or {})
         if p == "/abgelehnt": return self.aus(200, LAGE.get("absagen") or [])
-        if p == "/dokumente": return self.aus(200, [] if LAGE["fall"] == "leer" else MIT_PDF if q.get("pdf") else DOKUMENTE)
+        if p == "/dokumente": return self.aus(200, [] if LAGE["fall"] == "leer" else MIT_PDF)
         if p.startswith("/vorrat/"):
             if not LAGE["vorrat"] or LAGE["fall"] in ("einrichten", "fehler"): return self.aus(204)
             s, o = antwort_get(p[8:], q)
             return self.aus(s, o, {"X-Stand": "2026-12-22T16:31"})
         if p.startswith("/z/"):
             if not LAGE["netz"]: return self.aus(503, {"fehler": "Zentrale nicht erreichbar"})
+            if p == "/z/nachrichten/warten":
+                for _ in range(100):
+                    if str(ZUSTAND["version"]) != q["seit"][0]: break
+                    time.sleep(0.1)
+                return self.aus(200, {"version": ZUSTAND["version"], "neues": str(ZUSTAND["version"]) != q["seit"][0]})
+            if p == "/z/nachrichten/bild":
+                from PySide6.QtCore import QBuffer
+                from PySide6.QtGui import QImage
+                b = QImage(900, 600, QImage.Format_Grayscale8); b.fill(170)
+                puffer = QBuffer(); puffer.open(QBuffer.WriteOnly); b.save(puffer, "JPEG"); daten = bytes(puffer.data())
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(daten))); self.end_headers()
+                self.wfile.write(daten); return
             return self.aus(*antwort_get(p[3:], q))
         self.aus(404, {"fehler": "Unbekannt"})
 
@@ -353,6 +418,7 @@ class Bote(BaseHTTPRequestHandler):
         if not LAGE["netz"]:
             if p in ("/z/kalender", "/z/post/antwort", "/post/senden", "/z/post/gelesen", "/z/post/verschieben", "/z/anki/antwort"): return self.aus(202, {"wartet": True})
             return self.aus(503, {"fehler": "Zentrale nicht erreichbar"})
+        if p == "/tippen": return self.aus(200, {"ok": True})
         if p == "/abgelehnt/weg":
             LAGE["absagen"] = [a for a in LAGE["absagen"] if a["kennung"] != d.get("kennung")]
             return self.aus(200, {"ok": True})
@@ -365,6 +431,7 @@ class Bote(BaseHTTPRequestHandler):
             return self.aus(200, {"ok": True})
         if p == "/post/senden" and "kaputt" in d.get("an", ""): return self.aus(422, {"fehler": "Der Mailserver nimmt die Mail nicht an."})
         if p in ("/z/post/antwort", "/post/senden"): return self.aus(200, {"ok": True, "an": "fernleihe@ub.example"})
+        if p == "/claude/bereit": return self.aus(202, {"ok": True})
         if p == "/claude/frage":
             if LAGE["claude"] in ("zu", "aus"): return self.aus(409, {"fehler": "Claude ist gerade zu"})
             claude(); ZUSTAND["claude"].append({"wer": "ich", "text": d.get("text", ""), "rtl": False}); ZUSTAND["denkt_bis"] = time.time() + 1.0
@@ -376,6 +443,7 @@ class Bote(BaseHTTPRequestHandler):
             return self.aus(200, {"ok": True})
         if p == "/z/claude/neu": ZUSTAND["claude"] = []; return self.aus(200, {"ok": True})
         if p == "/z/anki/antwort": ZUSTAND["anki"] += 1; return self.aus(200, {"ok": True})
+        if p == "/z/anki/weglegen": ZUSTAND["anki"] += 1; return self.aus(200, {"ok": True})
         if p == "/z/anki/zurueck": ZUSTAND["anki"] = max(0, ZUSTAND["anki"] - 1); return self.aus(200, {"ok": True})
         if p == "/z/anki/klappen": return self.aus(200, {"ok": True})
         if p == "/z/anki/abgleich":
@@ -384,6 +452,25 @@ class Bote(BaseHTTPRequestHandler):
         if p == "/fachtexte/laden":
             if d.get("id") == "t2": return self.aus(404, {"fehler": "Diesen Text gibt es nicht mehr."})
             return self.aus(200, {"ok": True, "datei": "/tmp/x.pdf", "ordner": "o", "name": d.get("titel")})
+        if p == "/z/wort":
+            z = lambda *t: [{"text": x, "rtl": x[0] > "\u0600"} for x in t]
+            grund = {"gesucht": d["wort"], "satz": "", "gestoert": False, "claude": True}
+            if d["wort"][:1] > "\u0600": return self.aus(200, grund | {"wort": d["wort"], "zusatz": "ketâb", "zeilen": z("book", "letter, epistle"), "quelle": "Wiktionary, Persisch", "sprache": "fa"})
+            if len(d["wort"]) < 4: return self.aus(200, grund | {"wort": d["wort"], "zusatz": "", "zeilen": [], "quelle": "", "sprache": "de"})
+            return self.aus(200, grund | {"wort": "contention", "zusatz": "/kəntˈɛnʃən/  ·  Substantiv", "zeilen": z("Auseinandersetzung, Streit, Streitigkeit", "Behauptung, Vorbringen [jur.]", *(["Zeile"] * 20 if LAGE["fall"] == "voll" else [])), "quelle": "FreeDict, Englisch", "sprache": "en"})
+        if p == "/wort/claude":
+            if d.get("dokument") == "gesperrt": return self.aus(403, {"fehler": "Diesen Ordner liest Claude nicht."})
+            time.sleep(0.2)
+            return self.aus(200, {"wort": "contention", "zusatz": "", "zeilen": [{"text": "These, strittige Behauptung", "rtl": False}, {"text": "Hier die Behauptung, die der Autor gegen andere verteidigt, nicht der Streit selbst.", "rtl": False}], "quelle": "Claude, ohne Quelle", "sprache": "en", "karte": "These, strittige Behauptung", "gesucht": d["wort"], "satz": ""})
+        if p == "/z/wort/karte": return self.aus(200, {"ok": True, "neu": d["wort"][:1] < "\u0600"})
+        if p == "/z/persisch":
+            if "fehler" in d["text"]: return self.aus(504, {"fehler": "Claude ist gerade nicht erreichbar."})
+            time.sleep(0.2); return self.aus(200, {"text": "دلم برات تنگ شده"})
+        if p == "/z/nachrichten/senden":
+            if d["text"] == "kaputt": return self.aus(502, {"fehler": "Der Nachrichten-Server antwortet gerade nicht."})
+            ZUSTAND["gesendet"].append({"id": f"$neu{len(ZUSTAND['gesendet'])}", "zeit": tag(datetime.date.today()) + "T09:20", "von": "", "ich": True, "art": "text", "text": d["text"], "rtl": d["text"][0] > "\u0600"})
+            ZUSTAND["version"] += 1
+            return self.aus(200, {"ok": True, "id": ZUSTAND["gesendet"][-1]["id"]})
         if p == "/ablegen": return self.aus(200, {"ok": True})
         self.aus(200, {"ok": True})
 

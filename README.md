@@ -2,7 +2,7 @@
 
 *Deutsch: [README.de.md](README.de.md)*
 
-Six entries in the **original** sidebar: calendar, mail, Claude, Anki, papers, reference. No launcher, no second system, made for
+Eight entries in the **original** sidebar: calendar, mail, messages, Claude, Anki, papers, reference, typing. No launcher, no second system, made for
 the Type Folio keyboard. You keep writing in reMarkable's own editor. Fonts and icons are taken from the device and are
 not part of this repository. **The interface is in German.**
 
@@ -11,8 +11,11 @@ not part of this repository. **The interface is in German.**
 > first. Not a product of reMarkable, Anthropic or Anki, and not supported by any of them.
 
 ![Calendar](bilder/kalender_quer.png)
+![Month view](bilder/monat_quer.png)
 ![Claude](bilder/claude_quer.png)
 ![Anki](bilder/anki_quer.png)
+![Anki card with image, formula and table](bilder/anki_karte_quer.png)
+![Typing practice](bilder/tippen_quer.png)
 ![Wi-Fi login](bilder/wlan_quer.png)
 
 *Desktop preview with made-up data.*
@@ -21,11 +24,16 @@ not part of this repository. **The interface is in German.**
 
 | | |
 |---|---|
-| **Calendar** | your week from Home Assistant, add events |
-| **Mail** | several IMAP accounts in one list; read, reply and write new mail (S/MIME signed if you like), attach notebooks as PDF or Word and PDFs including handwriting, move to trash, file attachments |
-| **Claude** | talk about the notebook you have open; it only suggests changes, nothing is applied without your yes |
-| **Anki** | collapsible deck tree, study cards, sync with AnkiWeb |
+| **Calendar** | week and month from Home Assistant, search, add events; events cannot be changed or deleted |
+| **Mail** | several IMAP accounts in one list; search, read, reply, reply to all, forward and write new mail (S/MIME signed if you like), attach notebooks as PDF or Word and PDFs including handwriting, move to trash, file attachments |
+| **Claude** | talk about the notebook you have open or a PDF including highlights and handwriting; it only suggests changes to notebooks, nothing is applied without your yes; search earlier conversations |
+| **Anki** | collapsible deck tree, study cards, including images, formulas and tables, bury and suspend, sync with AnkiWeb |
 | **Reference** | search free scholarly encyclopedias, with a citation for each article; Wikipedia only as a marked fallback; ask Claude about any article |
+| **Look up words** | long press on a word in PDFs, e-books and the folio pages: English, French and Latin to German (FreeDict), Persian to English (Wiktionary), German (DWDS, Wikipedia); Claude on request; save the word as an Anki card. Does not work in scans without a text layer |
+| **Messages** | Telegram and others through your own [mp02-gateway](https://github.com/moschle/kuckuck/tree/main/server/mp02-gateway) (Matrix): read chats, view pictures, send text. Without that server the entry stays empty |
+| **Typing** | touch typing course for the German and the Persian layout, works offline |
+| **Writing Persian** | Persian layout with an on-screen key map, and transliteration to Persian script by Claude; in mail, messages and Claude |
+| **Reading PDFs** | links also react to taps just beside them; the page overview can show only pages with notes |
 | **Wi-Fi login** | shown only in front of a login page (libraries, Deutsche Bahn): text, fields and buttons without a browser; pages that consist of JavaScript only do not work |
 | **PDF beside your text** | open a PDF next to the notebook you are typing in (landscape, new) |
 | **Papers** | list of PDFs on your home server, downloaded when needed |
@@ -71,6 +79,10 @@ start, folio reverts by itself and turns off its autostart.
   "Verwaltungsunterlagen" and "Unterlagen" are off limits for Claude.
 - Away from home it works through [Tailscale](https://tailscale.com): put Home Assistant into your tailnet, then run
   `/home/root/folio/tunnel anmelden HOSTNAME_OF_YOUR_SERVER` once on the device and open the link. Without that the pages work at home only.
+- The interface and the keyboard layout are German.
+- Only checked in the preview or with sample data so far: sending messages, the shortcuts for Persian, Anki cards with images, and building
+  the dictionaries in the Dockerfile.
+- Audio in Anki cards is not played, the card shows ♪ instead.
 - New notebooks from the sync need a restart of the interface. It only happens after ten minutes without use.
 
 ## Donate

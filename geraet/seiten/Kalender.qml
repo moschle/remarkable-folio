@@ -12,7 +12,7 @@ FocusScope {
     readonly property var kurz: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
     readonly property var lang: ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
 
-    property string ansicht: "woche"      // "woche" | "termin" | "neu"
+    property string ansicht: "woche"      // "woche" | "monat" | "termin" | "neu" | "suche"
     property date montag: heuteMontag()
     property string heute: stil.iso(new Date())
     property var wochen: ({})             // Montag -> { o, bild }
@@ -131,6 +131,7 @@ FocusScope {
         gestoert = o && o.fehler ? o.fehler : []
         teile(liste)
         tage = liste
+        Qt.callLater(markiereZiel)
     }
 
     // Hochkant: jeder Tag bekommt so viel Höhe, wie er braucht; reicht der Platz nicht, wird gerecht gekürzt.
@@ -242,11 +243,43 @@ FocusScope {
         selE = z ? Math.min(e, z.passt) : e
         ansicht = "termin"
     }
+    function zumMonat() {
+        const t = selT >= 0 ? tage[selT].tag : heute >= tage[0].tag && heute <= tage[6].tag ? heute : stil.iso(plus(montag, 3))
+        monat_.tag = stil.tag(t)
+        ansicht = "monat"
+    }
+    function zurWoche(d) {
+        montag = plus(d, -((d.getDay() + 6) % 7))
+        selT = -1; selE = -1
+        ansicht = "woche"
+        zeige(false)
+    }
     function neu() {
         let t = selT >= 0 ? tage[selT].tag : ""
         if (!t) t = heute >= tage[0].tag && heute <= tage[6].tag ? heute : tage[0].tag
         formLader.tag = t
         ansicht = "neu"
+    }
+    // Aus der Suche in die Woche des Termins, der Termin ist dann markiert
+    property var ziel: null
+    function springe(t) {
+        const d = stil.tag(t.von)
+        d.setDate(d.getDate() - (d.getDay() + 6) % 7)
+        montag = d
+        selT = -1; selE = -1
+        ziel = t
+        ansicht = "woche"
+        zeige(false)
+    }
+    function markiereZiel() {
+        if (!ziel || !hat) return
+        const z = ziel, titel = trenne(z.titel || "–")
+        for (let i = 0; i < 7; i++) {
+            if (tage[i].tag !== z.von.substr(0, 10) && !(i === 0 && z.von.substr(0, 10) < tage[0].tag)) continue
+            const e = tage[i].termine.findIndex(function(x) { return x.titel === titel && (x.ganz || x.zeit.substr(0, 5) === z.von.substr(11, 5)) })
+            if (e >= 0) { selT = i; selE = e; ziel = null }
+            return
+        }
     }
     property var entwurf: null            // angefangener Termin, bleibt beim Schließen erhalten
     function angelegt(t) {
@@ -273,11 +306,31 @@ FocusScope {
         case Qt.Key_Home: case Qt.Key_H: blaettere(0); break
         case Qt.Key_N: case Qt.Key_Plus: neu(); break
         case Qt.Key_R: zeige(true); break
+        case Qt.Key_M: zumMonat(); break
+        case Qt.Key_F: case Qt.Key_S: case Qt.Key_Slash: ansicht = "suche"; break
         case Qt.Key_Escape:
             if (selT >= 0) { selT = -1; selE = -1 } else schliessen()
             break
         default: ev.accepted = false
         }
+    }
+
+    // ---------------------------------------------------------------- Monat
+    Monat {
+        id: monat_
+        anchors.fill: parent
+        visible: kal.ansicht === "monat"
+        focus: visible
+        stil: kal.stil
+        netz: kal.netz
+        monate: kal.monate
+        kurz: kal.kurz
+        heute: kal.heute
+        aktiv: kal.aktiv && visible
+        onWoche: function(d) { kal.zurWoche(d) }
+        onNeu: function(t) { kal.zurWoche(stil.tag(t)); formLader.tag = t; kal.ansicht = "neu" }
+        onSuche: kal.ansicht = "suche"
+        onZu: kal.ansicht = "woche"
     }
 
     // ---------------------------------------------------------------- Woche
@@ -292,12 +345,14 @@ FocusScope {
             titel: kal.monat()
             neben: kal.absage || "KW " + kal.kw(kal.montag)
             lage: kal.absage ? "fehler" : kal.hat && kal.lage === "laden" ? "" : kal.lage === "laden" ? "wartet" : kal.lage === "einrichten" ? "" : kal.lage
-            taten: [{ s: "chevron_left", n: "vor" }, { s: "chevron_right", n: "nach" }, { s: "plus", n: "neu" }, { s: "rotate", n: "frisch" }]
+            taten: [{ s: "calendar", n: "monat" }, { s: "chevron_left", n: "vor" }, { s: "chevron_right", n: "nach" }, { s: "plus", n: "neu" }, { s: "lens", n: "suche" }, { s: "rotate", n: "frisch" }]
             onTitelGetippt: kal.blaettere(0)
             onTat: function(n) {
-                if (n === "vor") kal.blaettere(-1)
+                if (n === "monat") kal.zumMonat()
+                else if (n === "vor") kal.blaettere(-1)
                 else if (n === "nach") kal.blaettere(1)
                 else if (n === "neu") kal.neu()
+                else if (n === "suche") kal.ansicht = "suche"
                 else kal.zeige(true)
             }
         }
@@ -672,6 +727,134 @@ FocusScope {
         }
     }
 
+    // ---------------------------------------------------------------- Suche
+    Loader {
+        anchors.fill: parent
+        active: kal.ansicht === "suche"
+        focus: active
+        onLoaded: item.beginne()
+        sourceComponent: FocusScope {
+            id: su
+            focus: true
+            property var treffer: []
+            property string gesucht: ""
+            property string lage: ""
+            property string satz: ""
+            property int sel: 0
+            readonly property int je: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss) / 112))
+            readonly property int seite: Math.floor(sel / je)
+            readonly property int seiten: Math.max(1, Math.ceil(treffer.length / je))
+            function beginne() { zeile.fasse() }
+            function geh(n) { sel = Math.max(0, Math.min(treffer.length - 1, sel + n)) }
+            function suche() {
+                const w = zeile.text.trim()
+                if (!w) return
+                gesucht = w
+                lage = "wartet"
+                kal.netz.hole("/z/kalender?suche=" + encodeURIComponent(w), function(s, o) {
+                    if (!su || w !== gesucht) return
+                    lage = s === 200 && o ? "" : s === 0 || s === 503 ? "netz" : "fehler"
+                    satz = o && o.fehler && s !== 200 ? o.fehler : o && o.fehlt ? "wird noch eingelesen" : ""
+                    if (s === 200 && o) { treffer = o.termine; sel = 0 }
+                })
+            }
+            function wann(t) {
+                const d = stil.tag(t.von), j = d.getFullYear()
+                return kal.kurz[(d.getDay() + 6) % 7] + " " + d.getDate() + "." + (d.getMonth() + 1) + "." + (j === new Date().getFullYear() ? "" : j) + (t.ganz ? "" : "  " + t.von.substr(11, 5))
+            }
+            function lenke(ev) {
+                switch (ev.key) {
+                case Qt.Key_Down: case Qt.Key_Tab: geh(1); return true
+                case Qt.Key_Up: case Qt.Key_Backtab: geh(-1); return true
+                case Qt.Key_PageUp: geh(-je); return true
+                case Qt.Key_PageDown: geh(je); return true
+                }
+                return false
+            }
+            Keys.onPressed: function(ev) {
+                const k = stil.taste(ev)
+                ev.accepted = true
+                if (k === Qt.Key_Escape) kal.ansicht = "woche"
+                else if ((k === Qt.Key_Return || k === Qt.Key_Enter) && treffer[sel]) kal.springe(treffer[sel])
+                else ev.accepted = lenke(ev) || zeile.nimm(ev)
+            }
+            Kopf {
+                stil: kal.stil
+                titel: "Termine"
+                eingabe: zeile.fasse
+                neben: su.satz
+                lage: su.lage
+                taten: [{ s: "arrow_left", n: "zu" }, { s: "chevron_left", n: "vor", aus: su.seite === 0 }, { s: "chevron_right", n: "nach", aus: su.seite >= su.seiten - 1 }]
+                onTat: function(n) {
+                    if (n === "vor") su.geh(-su.je)
+                    else if (n === "nach") su.geh(su.je)
+                    else kal.ansicht = "woche"
+                }
+            }
+            Suchzeile {
+                id: zeile
+                stil: kal.stil
+                lenke: su.lenke
+                onLos: { if (text.trim() === su.gesucht && su.treffer[su.sel]) kal.springe(su.treffer[su.sel]); else su.suche() }
+                onZu: { if (leer) kal.ansicht = "woche"; else { text = ""; su.treffer = []; su.gesucht = ""; su.lage = "" } }
+            }
+            Repeater {
+                model: su.treffer.slice(su.seite * su.je, (su.seite + 1) * su.je)
+                Item {
+                    id: fund
+                    required property var modelData
+                    required property int index
+                    readonly property int nr: su.seite * su.je + index
+                    y: stil.kopf + 88 + index * 112
+                    width: su.width
+                    height: 112
+                    Rectangle { visible: su.sel === fund.nr; x: stil.rand - 28; y: 22; width: 6; height: parent.height - 44; color: "black" }
+                    Text {
+                        x: stil.rand; y: 14
+                        width: parent.width - 2 * stil.rand
+                        text: fund.modelData.titel
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        horizontalAlignment: Text.AlignLeft
+                        font.family: stil.schrift(text, stil.sans)
+                        font.pixelSize: 32
+                    }
+                    Text {
+                        x: stil.rand; y: 62
+                        width: parent.width - 2 * stil.rand
+                        text: su.wann(fund.modelData) + "  ·  " + fund.modelData.kalender + (fund.modelData.ort ? "  ·  " + fund.modelData.ort.replace(/\s+/g, " ") : "")
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        color: stil.grau
+                        font.family: stil.sans
+                        font.pixelSize: stil.klein
+                    }
+                    Rectangle { x: stil.rand; y: parent.height - 2; width: parent.width - 2 * stil.rand; height: stil.linie; color: stil.grau }
+                    MouseArea { anchors.fill: parent; onClicked: kal.springe(fund.modelData) }
+                }
+            }
+            Zustand {
+                stil: kal.stil
+                anchors.fill: parent
+                lage: su.treffer.length || su.gesucht === "" ? "" : su.lage === "" ? "nichts" : su.lage === "wartet" ? "laden" : su.lage
+                satz: lage === "nichts" ? "Kein Termin" : su.satz
+            }
+            Text {
+                anchors.right: parent.right
+                anchors.rightMargin: stil.rand
+                y: parent.height - stil.fuss
+                height: stil.fuss
+                verticalAlignment: Text.AlignVCenter
+                visible: su.seiten > 1
+                text: (su.seite + 1) + " / " + su.seiten
+                color: stil.grau
+                font.family: stil.sans; font.pixelSize: stil.klein
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- Neuer Termin
     Loader {
         id: formLader
@@ -787,6 +970,7 @@ FocusScope {
                 stil: kal.stil
                 symbol: "plus"
                 titel: kal.monate[form.tag.getMonth()]
+                eingabe: function() { form.f = 0; eingabe.forceActiveFocus() }
                 lage: form.lage
                 neben: form.satz
                 taten: [{ s: "arrow_left", n: "zu" }, { s: "checkmark", n: "ja" }]

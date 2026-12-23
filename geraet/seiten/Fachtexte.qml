@@ -13,7 +13,7 @@ FocusScope {
     property bool hat: false
     property string lage: ""
     property string satz: ""
-    property string suche: ""
+    readonly property alias suche: suchzeile.text
     property int sel: 0
     property var da: ({})                 // Name in der Bibliothek -> true
     property var laeuft: ({})             // id -> true
@@ -26,7 +26,7 @@ FocusScope {
             return w.every(function(x) { return s.indexOf(x) >= 0 })
         })
     }
-    readonly property int reihen: Math.max(1, Math.floor((height - stil.kopf - stil.fuss) / 112))
+    readonly property int reihen: Math.max(1, Math.floor((height - stil.kopf - 88 - stil.fuss) / 112))
     readonly property int seiten: Math.max(1, Math.ceil(treffer.length / reihen))
     readonly property int seite: Math.floor(sel / reihen)
 
@@ -81,32 +81,43 @@ FocusScope {
     }
     function waehle(i) { sel = Math.max(0, Math.min(treffer.length - 1, i)) }
 
-    Keys.onPressed: function(ev) {
-        ev.accepted = true
-        switch (stil.taste(ev)) {
-        case Qt.Key_Down: case Qt.Key_Tab: waehle(sel + 1); return
-        case Qt.Key_Up: case Qt.Key_Backtab: waehle(sel - 1); return
-        case Qt.Key_Right: case Qt.Key_PageDown: waehle((seite + 1) * reihen < treffer.length ? (seite + 1) * reihen : sel); return
-        case Qt.Key_Left: case Qt.Key_PageUp: waehle((seite - 1) * reihen); return
-        case Qt.Key_Return: case Qt.Key_Enter: hole(sel); return
-        case Qt.Key_Escape: if (suche !== "") suche = ""; else schliessen(); return
-        case Qt.Key_Backspace: suche = suche.slice(0, -1); return
+    function lenke(ev) {
+        switch (ev.key) {
+        case Qt.Key_Down: case Qt.Key_Tab: waehle(sel + 1); return true
+        case Qt.Key_Up: case Qt.Key_Backtab: waehle(sel - 1); return true
+        case Qt.Key_Right: case Qt.Key_PageDown: waehle((seite + 1) * reihen < treffer.length ? (seite + 1) * reihen : sel); return true
+        case Qt.Key_Left: case Qt.Key_PageUp: waehle((seite - 1) * reihen); return true
         }
-        if (!stil.strg(ev) && ev.text && ev.text >= " ") suche += ev.text
-        else ev.accepted = false
+        return false
+    }
+    function leere() { if (suche === "") return schliessen(); suchzeile.text = ""; ft.forceActiveFocus() }
+
+    Keys.onPressed: function(ev) {
+        const k = stil.taste(ev)
+        ev.accepted = true
+        if (k === Qt.Key_Return || k === Qt.Key_Enter) hole(sel)
+        else if (k === Qt.Key_Escape) leere()
+        else if (ev.key === Qt.Key_F && stil.strg(ev)) suchzeile.fasse()
+        else ev.accepted = lenke(ev) || suchzeile.nimm(ev)
     }
 
     Kopf {
         stil: ft.stil
-        titel: ft.suche !== "" ? ft.suche : "Fachtexte"
+        titel: "Fachtexte"
+        eingabe: suchzeile.fasse
         neben: ft.lage === "fehler" && ft.hat ? ft.satz : ""
         lage: ft.lage === "laden" ? "wartet" : ft.lage === "netz" ? "netz" : ft.lage === "fehler" && ft.hat ? "fehler" : ""
-        taten: (ft.suche !== "" ? [{ s: "x", n: "leeren" }] : []).concat([
-                { s: "chevron_left", n: "vor", aus: ft.seite <= 0 }, { s: "chevron_right", n: "nach", aus: ft.seite >= ft.seiten - 1 }])
+        taten: [{ s: "chevron_left", n: "vor", aus: ft.seite <= 0 }, { s: "chevron_right", n: "nach", aus: ft.seite >= ft.seiten - 1 }]
         onTat: function(n) {
-            if (n === "leeren") ft.suche = ""
-            else ft.waehle((ft.seite + (n === "vor" ? -1 : 1)) * ft.reihen)
+            ft.waehle((ft.seite + (n === "vor" ? -1 : 1)) * ft.reihen)
         }
+    }
+    Suchzeile {
+        id: suchzeile
+        stil: ft.stil
+        lenke: ft.lenke
+        onLos: ft.hole(ft.sel)
+        onZu: ft.leere()
     }
     Repeater {
         model: ft.treffer.slice(ft.seite * ft.reihen, (ft.seite + 1) * ft.reihen)
@@ -116,7 +127,7 @@ FocusScope {
             required property int index
             readonly property int nr: ft.seite * ft.reihen + index
             readonly property bool fertig: ft.takt >= 0 && !!ft.da[ft.name(modelData)]
-            y: stil.kopf + index * 112
+            y: stil.kopf + 88 + index * 112
             width: ft.width
             height: 112
             Rectangle { visible: ft.sel === zeile.nr; x: stil.rand - 28; y: 22; width: 6; height: parent.height - 44; color: "black" }
@@ -161,8 +172,8 @@ FocusScope {
         y: stil.kopf
         width: parent.width
         height: parent.height - stil.kopf
-        lage: ft.texte.length > 0 || ft.lage === "laden" ? "" : ft.lage
-        satz: ft.lage === "leer" ? "" : ft.satz
+        lage: ft.texte.length > 0 ? (ft.treffer.length ? "" : "nichts") : ft.lage === "laden" ? "" : ft.lage
+        satz: lage === "nichts" ? "Kein Text" : ft.lage === "leer" ? "" : ft.satz
     }
     Text {
         anchors.right: parent.right

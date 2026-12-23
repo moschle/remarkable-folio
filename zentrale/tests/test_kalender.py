@@ -1,15 +1,20 @@
+import asyncio
+from datetime import date, timedelta
+
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 import app as zentrale
+import kalender
 from conftest import SCHLUESSEL, Auf
 
-OPT = {"schluessel": SCHLUESSEL, "kalender": ["calendar.privat=Privat", "calendar.uni=Uni"]}
+OPT = {"schluessel": SCHLUESSEL, "kalender_vorrat": False, "kalender": ["calendar.privat=Privat", "calendar.uni=Uni"]}
 
 
 @pytest.fixture
 def ha(monkeypatch, tmp_path):
+    monkeypatch.setattr(kalender.Vorrat, "PAUSE", 0)
     termine, angelegt, aus = {}, [], set()
 
     async def lesen(r):
@@ -57,6 +62,51 @@ def test_lesen(ha):
     assert a.get("/kalender?von=2026-12-23")[0] == 502
     assert a.get("/kalender?von=morgen")[0] == 400
     assert a.get("/kalender?von=2026-12-23&bis=2026-12-01")[0] == 400
+
+
+def test_monat_aus_dem_vorrat(ha, monkeypatch):
+    a, termine, _, aus = ha
+    gefragt, echt = [], kalender.ha
+
+    async def zaehle(methode, pfad, *x, **kw):
+        gefragt.append((pfad, kw["params"]["start"][:7]))
+        return await echt(methode, pfad, *x, **kw)
+    monkeypatch.setattr(kalender, "ha", zaehle)
+    termine["calendar.privat"] = [{"summary": "Reise", "start": {"date": "2026-12-28"}, "end": {"date": "2027-01-08"}},
+                              {"summary": "Alt", "start": {"date": "2026-11-02"}, "end": {"date": "2026-11-03"}}]
+    pfad = "/kalender?von=2026-11-30&bis=2027-01-10"
+    status, d = a.get(pfad)
+    assert status == 200 and [t["titel"] for t in d["termine"]] == ["Reise"] and d["kalender"] == ["Privat", "Uni"]
+    assert len(gefragt) == 6 and {m for _, m in gefragt} == {"2026-11", "2026-12", "2027-01"}
+    aus.update({"calendar.privat", "calendar.uni"})       # gemerkt: geht auch, wenn Home Assistant gerade nicht antwortet
+    assert a.get(pfad)[1]["termine"] == d["termine"] and len(gefragt) == 6
+    assert a.get("/kalender?von=2027-03-29&bis=2027-05-09")[0] == 502
+
+
+def test_suche(monkeypatch, tmp_path):
+    tag = lambda n: (date.today() + timedelta(days=n)).isoformat()
+    alle = [{"summary": t, "location": o, "start": {"date": tag(n)}, "end": {"date": tag(n + 1)}}
+            for t, o, n in (("Zahnarzt", "", -30), ("Zahnarzt", "", -3), ("Kino", "", 1), ("Treffen", "beim Zahnarzt", 5), ("Zahnarzt", "", 90))]
+    gefragt = []
+
+    async def ha(methode, pfad, frist=15, params=None, **_):
+        gefragt.append((pfad, params["start"][:7]))
+        if pfad.endswith("uni"):
+            raise TimeoutError
+        return [e for e in alle if params["start"][:10] <= e["start"]["date"] < params["end"][:10]]
+
+    monkeypatch.setattr(kalender, "ha", ha)
+    v = kalender.Vorrat(kalender.kalender_liste(OPT), tmp_path / "v.json")
+    v.PAUSE = 0
+    assert v.fehlt() == 50 and v.suche(["zahn"]) == []
+    asyncio.run(v.runde())
+    assert len(gefragt) == 50 and gefragt[0][1] == tag(0)[:7]
+    assert [t["von"] for t in v.suche(["zahn"])] == [tag(n) for n in (5, 90, -3, -30)]
+    assert [t["titel"] for t in v.suche(["zahn", "treff"])] == ["Treffen"]
+    neu = kalender.Vorrat(v.kalender, tmp_path / "v.json")      # übersteht einen Neustart, holt nur Fehlendes nach
+    assert neu.fehlt() == 25 and len(neu.suche(["zahn"])) == 4 and {e for e, _, _ in neu.faellig()} == {"calendar.uni"}
+    neu.veraltet("calendar.privat", tag(0), tag(0))
+    assert ("calendar.privat", "Privat", tag(0)[:7]) in set(neu.faellig())
 
 
 def test_anlegen(ha):

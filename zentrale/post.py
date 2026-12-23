@@ -17,7 +17,7 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from email import policy
 from email.message import EmailMessage
@@ -118,6 +118,26 @@ def antwortziele(msg, konto):
     if any(a.lower() == konto["adresse"].lower() for _, a in von):
         return adressen(msg, "To") or von
     return adressen(msg, "Reply-To") or von
+
+
+def weitere(msg, konto):
+    """Wer bei "allen antworten" außer den Antwortzielen noch dazugehört."""
+    schon = {konto["adresse"].lower()} | {a.lower() for _, a in antwortziele(msg, konto)}
+    erg = []
+    for n, a in adressen(msg, "To") + adressen(msg, "Cc"):
+        if a.lower() not in schon and ADRESSE.fullmatch(a):
+            schon.add(a.lower())
+            erg.append((n, a))
+    return erg[:50]
+
+
+def weitergeleitet(msg):
+    """Die ursprüngliche Mail als Text unter den eigenen Worten."""
+    a, f = lesefassung(msg)
+    kopfzeilen = [f"{w}: {t}" for w, t in (("Von", kopf(msg, "From")), ("Datum", kopf(msg, "Date")),
+                                           ("Betreff", kopf(msg, "Subject")), ("An", kopf(msg, "To"))) if t]
+    return "---------- Weitergeleitete Nachricht ----------\n" + "\n".join(kopfzeilen) + "\n\n" \
+        + "\n\n".join(x["text"] for x in a + f) + "\n"
 
 
 def adressen(msg, name):
@@ -690,6 +710,7 @@ class Post:
     def __init__(self, optionen, share):
         self.konten, self.share, self.signatur = konten(optionen), share, None
         self.vorrat, self.mails, self.ordner = {}, OrderedDict(), {}
+        self.funde = OrderedDict()  # (Konto, Ordner, UIDVALIDITY, neueste UID, Wort) -> (Zeit, uids)
         self.schloss = threading.Lock()
 
     def finden(self, mid):
@@ -758,6 +779,7 @@ class Post:
         return {"id": mid, "konto": konto["name"], "von": von, "adresse": adresse,
                 "an": ", ".join(n or x for n, x in adressen(msg, "To")), "betreff": kopf(msg, "Subject"),
                 "antwort_an": ", ".join(x for _, x in antwortziele(msg, konto)),
+                "alle": [x for _, x in weitere(msg, konto)], "eigene": konto["adresse"],
                 "signiert": self.signiert(konto), "zeit": ortszeit(msg, intern), "absaetze": a, "frueher": f, "anhaenge": anhaenge}
 
     def signiert(self, konto):
@@ -810,7 +832,7 @@ class Post:
         with self.schloss:
             self.mails.pop(mid, None)
 
-    def antwort(self, mid, text, begonnen=lambda an: None, anhaenge=()):
+    def antwort(self, mid, text, begonnen=lambda an: None, anhaenge=(), alle=False):
         """-> Antwortdaten. begonnen(True) kurz vor dem Versand, begonnen(False), wenn sicher nichts hinausging."""
         konto, msg, _, _ = self.holen(mid)
         ziele = antwortziele(msg, konto)
@@ -819,8 +841,11 @@ class Post:
         neu = EmailMessage()
         betreff = kopf(msg, "Subject")
         neu["From"] = konto["adresse"]
+        dazu = weitere(msg, konto) if alle else []
         try:
-            neu["To"] = ", ".join(email.utils.formataddr((n, a)) if a.isascii() else a for n, a in ziele)
+            for feld, wer in (("To", ziele), ("Cc", dazu)):
+                if wer:
+                    neu[feld] = ", ".join(email.utils.formataddr((n, a)) if a.isascii() else a for n, a in wer)
         except ValueError:
             raise Fehler(422, "Die Antwortadresse ist fehlerhaft.") from None
         neu["Subject"] = betreff if re.match(r"(?i)\s*(re|aw)\s*:", betreff) else f"Re: {betreff}"
@@ -831,7 +856,7 @@ class Post:
             bezug = re.findall(r"<[^<>\s]+>", rohkopf(msg, "References") or rohkopf(msg, "In-Reply-To"))
             neu["In-Reply-To"] = ids[0]
             neu["References"] = " ".join(bezug[-20:] + ids[:1])
-        an = [a for _, a in ziele]
+        an = [a for _, a in ziele + dazu]
 
         def danach(fertig):
             _, art, _, uid = self.finden(mid)
@@ -844,8 +869,15 @@ class Post:
         """Neue Mails gehen aus dem Konto mit Signatur hinaus, sonst aus dem ersten."""
         return next((k for k in self.konten.values() if self.signiert(k)), next(iter(self.konten.values())))
 
-    def neue(self, an, betreff, text, begonnen=lambda an: None, anhaenge=()):
+    def neue(self, an, betreff, text, begonnen=lambda an: None, anhaenge=(), weiter=None, mit=()):
+        """weiter: Kennung einer Mail, die samt den Anhängen Nr. mit weitergeleitet wird."""
         konto = self.absenderkonto()
+        if weiter:
+            konto, msg, _, _ = self.holen(weiter)
+            text = (text.rstrip() + "\n\n" if text.strip() else "") + weitergeleitet(msg)
+            anhaenge = [*anhaenge, *(self.anhang(weiter, nr) for nr in mit)]
+            if sum(len(a[-1]) if isinstance(a[-1], bytes) else len(a[1]) for a in anhaenge) > MAX_ANHANG:
+                raise Fehler(422, "Die Anhänge sind zusammen größer als 18 MB.")
         ziele = empfaenger(an)
         neu = EmailMessage()
         neu["From"] = konto["adresse"]
@@ -860,13 +892,21 @@ class Post:
         def danach(fertig):
             with imap(konto) as m:
                 self.kopie(konto, m, fertig)
+            if weiter:
+                with suppress(Fehler), self.verbunden(weiter, nur_lesen=False) as (_, m, uid):
+                    m.uid("STORE", uid, "+FLAGS.SILENT", "($Forwarded)")
         return self.hinaus(konto, neu, text, anhaenge, ziele, begonnen, danach)
 
     def hinaus(self, konto, neu, text, anhaenge, ziele, begonnen, danach):
         """Text und Anhänge einsetzen, unterschreiben, senden, Kopie ablegen."""
         neu.set_content(text)
-        for name, daten, art in anhaenge:
-            neu.add_attachment(daten, maintype=ART[art][0], subtype=ART[art][1], filename=name)
+        for name, x, y in anhaenge:
+            if isinstance(y, bytes):  # aus der weitergeleiteten Mail: (Name, Typ, Bytes)
+                haupt, _, unter = (x if re.fullmatch(r"(?!multipart|message|text)[\w.+-]+/[\w.+-]+", x, re.A)
+                                   else "application/octet-stream").partition("/")
+                neu.add_attachment(y, maintype=haupt, subtype=unter, filename=name)
+            else:
+                neu.add_attachment(x, maintype=ART[y][0], subtype=ART[y][1], filename=name)
         try:
             neu = self.signatur and self.signatur.unterschreibe(neu, konto["adresse"]) or neu
         except Unbrauchbar as e:
@@ -983,6 +1023,39 @@ class Post:
         self.vorrat[kid, art] = neu
         return neu, False
 
+    def suchen(self, kid, art, st, worte):
+        """-> (uids der Mails, in denen alle Wörter vorkommen, gescheitert). Kopf und Text durchsucht der Mailserver."""
+        erg = set(st["alle"])
+        neueste = max(st["alle"], default=0)       # neue Post macht die gemerkten Funde ungültig
+        offen = []
+        for w in worte:
+            alt = self.funde.get((kid, art, st["gueltig"], neueste, w))
+            if alt and time.monotonic() - alt[0] < VORRAT_S:
+                erg &= alt[1]
+            else:
+                offen.append(w)
+        if not erg or not offen:
+            return erg, False
+        konto = self.konten[kid]
+        try:
+            with imap(konto, self.name(konto, art)) as m:
+                if m.gueltig != st["gueltig"]:
+                    raise imaplib.IMAP4.error("UIDVALIDITY")
+                for w in offen:
+                    m.literal = w.encode()
+                    typ, daten = m.uid("SEARCH", "CHARSET", "UTF-8", "TEXT")
+                    if typ != "OK":
+                        raise imaplib.IMAP4.error("search")
+                    uids = {int(u) for z in daten if z for u in z.split()}
+                    self.funde[kid, art, st["gueltig"], neueste, w] = (time.monotonic(), uids)
+                    while len(self.funde) > 50:
+                        self.funde.popitem(last=False)
+                    erg &= uids
+            return erg, False
+        except Exception as e:
+            log.warning("Konto %s, Suche: %s", konto["name"], type(e).__name__)
+            return set(), True
+
     def nachladen(self, kid, art, st, uids):
         """Köpfe für die gezeigte Seite holen; True, wenn das scheitert."""
         fehlt = [u for u in uids if u not in st["koepfe"]]
@@ -1019,7 +1092,11 @@ def einrichten(app, optionen, daten):
             raise Fehler(400, "Diesen Ordner gibt es nicht.")
         staende = dict(zip(post.konten, await asyncio.gather(
             *(asyncio.to_thread(post.stand, k, art) for k in post.konten))))
-        alle = sorted(((a, k, u) for k, (st, _) in staende.items() for u, (a, _) in st["alle"].items()), reverse=True)
+        worte = request.query.get("suche", "")[:200].split()[:6]
+        funde = dict(zip(staende, await asyncio.gather(
+            *(asyncio.to_thread(post.suchen, k, art, st, worte) for k, (st, _) in staende.items()))))
+        alle = sorted(((a, k, u) for k, (st, _) in staende.items() for u, (a, _) in st["alle"].items()
+                       if u in funde[k][0]), reverse=True)
         seite = alle[(s - 1) * JE_SEITE:s * JE_SEITE]
         kaputt = await asyncio.gather(*(asyncio.to_thread(
             post.nachladen, k, art, st, [u for _, kk, u in seite if kk == k]) for k, (st, _) in staende.items()))
@@ -1031,7 +1108,7 @@ def einrichten(app, optionen, daten):
             "stand": datetime.now(BERLIN).strftime("%Y-%m-%dT%H:%M"),
             "mails": mails,
             "seiten": max(1, -(-len(alle) // JE_SEITE)),
-            "fehler": [post.konten[k]["name"] for (k, (_, f)), n in zip(staende.items(), kaputt) if f or n]})
+            "fehler": [post.konten[k]["name"] for (k, (_, f)), n in zip(staende.items(), kaputt) if f or n or funde[k][1]]})
 
     async def mail(request):
         nur_eingerichtet()
@@ -1051,7 +1128,9 @@ def einrichten(app, optionen, daten):
 
     async def verschieben(request):
         d = await rumpf(request)
-        await asyncio.to_thread(post.verschieben, d.get("id"), d.get("ziel"))
+        ids = d["ids"] if isinstance(d.get("ids"), list) else [d.get("id")]
+        for mid in ids[:100]:
+            await asyncio.to_thread(post.verschieben, mid, d.get("ziel"))
         return web.json_response({"ok": True})
 
     # Kennungen, deren Versand begonnen hat. Stirbt die Zentrale zwischen Versand und Merken der Antwort,
@@ -1083,7 +1162,7 @@ def einrichten(app, optionen, daten):
             if kennung in begonnene():
                 raise Fehler(502, "Unklar, ob gesendet. Bitte im Gesendet-Ordner nachsehen.", unklar=True)
             anhaenge = await asyncio.to_thread(anlagen, d.get("anhaenge") or [])
-            if not isinstance(text, str) or not text.strip() and not anhaenge:
+            if not isinstance(text, str) or not text.strip() and not anhaenge and not d.get("weiter"):
                 raise Fehler(400, "Die Mail ist leer.")
             return web.json_response(await asyncio.to_thread(versenden, text, lambda an: merke(kennung, an), anhaenge))
         except Fehler as e:
@@ -1093,12 +1172,14 @@ def einrichten(app, optionen, daten):
 
     async def antwort(request):
         d = await rumpf(request)
-        return await absenden(request, d, lambda t, b, a: post.antwort(d.get("id"), t, b, a))
+        return await absenden(request, d, lambda t, b, a: post.antwort(d.get("id"), t, b, a, bool(d.get("alle"))))
 
     async def neue(request):
         d = await rumpf(request)
         an, betreff = str(d.get("an") or ""), str(d.get("betreff") or "")
-        return await absenden(request, d, lambda t, b, a: post.neue(an, betreff, t, b, a))
+        weiter = str(d.get("weiter") or "")
+        mit = d["mit"][:50] if isinstance(d.get("mit"), list) else []
+        return await absenden(request, d, lambda t, b, a: post.neue(an, betreff, t, b, a, weiter, mit))
 
     async def bekannte(_):
         nur_eingerichtet()

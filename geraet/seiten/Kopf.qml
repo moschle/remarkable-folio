@@ -10,6 +10,10 @@ Item {
     property string lage          // "", "netz", "wartet", "ok", "fehler"
     property var taten: []        // [{ s: Symbol, n: Name, aus: bool }]
     property string gewaehlt
+    property var reiter: []       // [{ w: Wort, n: Name }] statt des Titels
+    property string reiterAn
+    property var eingabe: null    // function(): setzt den Fokus ins Eingabefeld der Seite
+    signal reiterGetippt(string n)
     signal tat(string n)
     signal titelGetippt()
 
@@ -25,8 +29,33 @@ Item {
         source: kopf.symbol ? "qrc:/ark/icons/" + kopf.symbol : ""
         sourceSize.width: 48; sourceSize.height: 48
     }
+    Row {
+        x: stil.rand
+        height: parent.height
+        spacing: 44
+        Repeater {
+            model: kopf.reiter
+            Item {
+                id: blatt
+                required property var modelData
+                width: name.width
+                height: parent.height
+                Text {
+                    id: name
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: blatt.modelData.w
+                    font.family: stil.serif
+                    font.pixelSize: 40
+                    color: blatt.modelData.n === kopf.reiterAn ? "black" : stil.grau
+                }
+                Rectangle { visible: blatt.modelData.n === kopf.reiterAn; y: parent.height - 8; width: parent.width; height: 6; color: "black" }
+                MouseArea { anchors.fill: parent; anchors.leftMargin: -22; anchors.rightMargin: -22; onClicked: kopf.reiterGetippt(blatt.modelData.n) }
+            }
+        }
+    }
     Text {
         id: wort
+        visible: !kopf.reiter.length
         x: zeichen.visible ? stil.rand + 68 : stil.rand
         width: Math.max(0, rechts.x - x - 32)
         anchors.verticalCenter: parent.verticalCenter
@@ -49,6 +78,9 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             visible: text !== ""
             text: kopf.neben
+            width: Math.min(implicitWidth, kopf.width * 0.36)
+            elide: Text.ElideRight
+            maximumLineCount: 1
             textFormat: Text.PlainText
             rightPadding: 20
             color: stil.grau
@@ -72,8 +104,14 @@ Item {
                 symbol: modelData.s
                 enabled: !modelData.aus
                 gewaehlt: kopf.gewaehlt === modelData.n
+                zusatz: modelData.z || ""
                 onGetippt: kopf.tat(modelData.n)
             }
+        }
+        Knopf {
+            visible: stil.finger && kopf.eingabe !== null
+            symbol: stil.offen ? "keyboard_hide" : "keyboard"
+            onGetippt: { const auf = !stil.offen; if (auf) kopf.eingabe(); stil.blende(auf) }
         }
     }
     Rectangle {

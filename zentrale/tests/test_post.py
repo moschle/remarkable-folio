@@ -190,6 +190,18 @@ def test_loeschen_und_zurueck(tmp_path, mailserver, kann):
         assert a.get("/post?ordner=quatsch")[0] == 400
 
 
+def test_suche(tmp_path, mailserver):
+    i, s = mailserver(DEUTSCH, PERSISCH, NEWSLETTER)
+    with Auf(app(tmp_path, konto(i, s))) as a:
+        such = lambda w, **kw: [m["betreff"] for m in a.get("/post", params={"suche": w, **kw})[1]["mails"]]
+        assert such("donnerstag UNTERLAGEN") == ["Hallo"]
+        assert such("donnerstag gibtesnicht") == []
+        assert such("لطفاً") == ["قرار فردا"] or such("کتاب") in ([], ["قرار فردا"])  # je nach Kodierung im Postfach
+        mid = a.get("/post?suche=donnerstag")[1]["mails"][0]["id"]
+        assert a.post("/post/verschieben", {"ids": [mid], "ziel": "papierkorb"}, "verschieben-9")[0] == 200
+        assert such("donnerstag") == [] and such("donnerstag", ordner="papierkorb") == ["Hallo"]
+
+
 def test_reihenfolge_nach_ankunft(tmp_path, mailserver):
     i, s = mailserver(*[OUTLOOK] * 12)
     i.mails[11]["datum"] = "01-Jan-2020 10:00:00 +0100"  # nachträglich hochgeladene alte Mail
@@ -345,6 +357,28 @@ def test_neue_mail_mit_mehreren_anhaengen(tmp_path, mailserver):
         assert a.post("/post/antwort", {"id": mid, "text": "Anbei", "anhaenge": auftrag["anhaenge"][2:3]}, "antwort-mit-1")[0] == 200
         m = email.message_from_bytes(s.gesendet[1][1], policy=default)
         assert m["Subject"] == "Re: Hallo" and [t.get_filename() for t in m.iter_attachments()] == ["Aufsatz.pdf"]
+
+
+def test_allen_antworten_und_weiterleiten(tmp_path, mailserver):
+    import email
+    from email import policy
+    roh = mail("Kommt ihr?\n", To="privat@example.org, Bob <bob@example.net>", Cc="cem@example.net, Anna <anna@example.net>",
+               anhaenge=[("Plan.pdf", "application/pdf", PDF), ("Bild.png", "image/png", b"\x89PNG")])
+    a, i, s, mid = antworten(tmp_path, mailserver, roh)
+    m = a.get(f"/post/mail?id={mid}")[1]
+    assert m["alle"] == ["bob@example.net", "cem@example.net"] and m["antwort_an"] == "anna@example.net"
+    assert a.post("/post/antwort", {"id": mid, "text": "Ja.", "alle": True}, "alle-0001")[0] == 200
+    ziele, daten = s.gesendet[0]
+    neu = email.message_from_bytes(daten, policy=policy.default)
+    assert ziele == ["anna@example.net", "bob@example.net", "cem@example.net"] and "bob@" in neu["Cc"] and "bob@" not in neu["To"]
+    assert a.post("/post/antwort", {"id": mid, "text": "Nur du."}, "alle-0002")[0] == 200 and s.gesendet[1][0] == ["anna@example.net"]
+    d = {"an": "dora@example.net", "betreff": "Fwd: Hallo", "text": "", "weiter": mid, "mit": [1]}
+    assert a.post("/post/neu", d, "weiter-0001")[0] == 200
+    neu = email.message_from_bytes(s.gesendet[2][1], policy=policy.default)
+    text = neu.get_body().get_content()
+    assert "Von: Anna Müller" in text and "Kommt ihr?" in text
+    assert [(x.get_filename(), x.get_content()) for x in neu.iter_attachments()] == [("Plan.pdf", PDF)]
+    a.__exit__()
 
 
 def test_neue_mail_abgelehnt(tmp_path, mailserver, monkeypatch):

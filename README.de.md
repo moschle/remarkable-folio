@@ -2,7 +2,7 @@
 
 *English: [README.md](README.md)*
 
-Sechs Einträge in der **originalen** Seitenleiste: Kalender, Mail, Claude, Anki, Fachtexte, Lexikon. Kein Starter, kein zweites
+Acht Einträge in der **originalen** Seitenleiste: Kalender, Mail, Nachrichten, Claude, Anki, Fachtexte, Lexikon, Tippen. Kein Starter, kein zweites
 System, bedienbar mit dem Type Folio. Geschrieben wird weiter im Editor von reMarkable. Schriften und Symbole nimmt
 folio vom Gerät, sie liegen nicht in diesem Repository.
 
@@ -11,8 +11,11 @@ folio vom Gerät, sie liegen nicht in diesem Repository.
 > Dokumente vorher. Kein Produkt von reMarkable, Anthropic oder Anki, von keinem davon unterstützt.
 
 ![Kalender](bilder/kalender_quer.png)
+![Monatsansicht](bilder/monat_quer.png)
 ![Claude](bilder/claude_quer.png)
 ![Anki](bilder/anki_quer.png)
+![Anki-Karte mit Bild, Formel und Tabelle](bilder/anki_karte_quer.png)
+![Tippen üben](bilder/tippen_quer.png)
 ![WLAN-Anmeldung](bilder/wlan_quer.png)
 
 *Vorschau am Rechner mit erfundenen Daten.*
@@ -21,11 +24,16 @@ folio vom Gerät, sie liegen nicht in diesem Repository.
 
 | | |
 |---|---|
-| **Kalender** | Woche aus Home Assistant, neue Termine eintragen |
-| **Mail** | mehrere IMAP-Konten in einer Liste, lesen, antworten und neu schreiben (auf Wunsch mit S/MIME-Signatur), Notizbücher als PDF oder Word und PDFs samt Handschrift anhängen, in den Papierkorb legen, Anhänge ablegen |
-| **Claude** | Gespräch über das geöffnete Notizbuch; Änderungen schlägt es nur vor, übernommen wird erst nach deinem Ja |
-| **Anki** | Stapel als Baum zum Einklappen, Karten lernen, Abgleich mit AnkiWeb |
+| **Kalender** | Woche und Monat aus Home Assistant, Suche, neue Termine eintragen; ändern und löschen geht nicht |
+| **Mail** | mehrere IMAP-Konten in einer Liste, suchen, lesen, antworten, allen antworten, weiterleiten und neu schreiben (auf Wunsch mit S/MIME-Signatur), Notizbücher als PDF oder Word und PDFs samt Handschrift anhängen, in den Papierkorb legen, Anhänge ablegen |
+| **Claude** | Gespräch über das geöffnete Notizbuch oder ein PDF samt Markierungen und Handschrift; Änderungen am Notizbuch schlägt es nur vor, übernommen wird erst nach deinem Ja; frühere Gespräche lassen sich suchen |
+| **Anki** | Stapel als Baum zum Einklappen, Karten lernen, auch mit Bildern, Formeln und Tabellen, zurückstellen und aussetzen, Abgleich mit AnkiWeb |
 | **Lexikon** | Suche in freien Fachlexika mit Quellenangabe zum Zitieren, Wikipedia nur als gekennzeichneter Rückfall; zu jedem Artikel lässt sich Claude fragen |
+| **Nachschlagen** | langer Druck auf ein Wort in PDFs, E-Books und den eigenen Seiten: Englisch, Französisch, Latein (FreeDict), Persisch (Wiktionary, Bedeutungen englisch), Deutsch (DWDS, Wikipedia); auf Wunsch Claude; das Wort lässt sich als Anki-Karte ablegen. In Scans ohne erkannten Text geht es nicht |
+| **Nachrichten** | Telegram und andere über einen eigenen [mp02-gateway](https://github.com/moschle/kuckuck/tree/main/server/mp02-gateway) (Matrix): Chats lesen, Bilder ansehen, Text schreiben. Ohne diesen Server bleibt der Eintrag leer |
+| **Tippen** | Zehnfingerkurs für die deutsche und die persische Belegung, ohne Netz |
+| **Persisch schreiben** | persische Belegung mit eingeblendeter Tastatur, Umschrift in persische Schrift durch Claude; in Mail, Nachrichten und Claude |
+| **PDFs lesen** | Links reagieren auch auf Tipps knapp daneben; die Seitenübersicht zeigt auf Wunsch nur Seiten mit Notizen |
 | **WLAN-Anmeldung** | erscheint nur vor einer Anmeldeseite (Bibliotheken, Bahn): Text, Felder und Knöpfe ohne Browser; Seiten, die nur aus JavaScript bestehen, gehen nicht |
 | **PDF neben dem Text** | ein PDF rechts neben dem Notizbuch, in dem du schreibst (quer, neu) |
 | **Fachtexte** | Liste der PDF auf dem Heimserver, geladen wird bei Bedarf |
@@ -70,7 +78,9 @@ geht folio von selbst zurück und schaltet seinen Autostart ab.
 
 - Claude läuft über die API und kostet je nach Nutzung. Gesendete Texte gehen an Anthropic. Ordner mit den Namen
   „Verwaltung“, „Verwaltungsunterlagen“ und „Unterlagen“ sind für Claude gesperrt.
-- Die Oberfläche ist auf Deutsch.
+- Die Oberfläche ist auf Deutsch, die Tastenbelegung ebenfalls.
+- Nur in der Vorschau oder mit Probedaten geprüft: Nachrichten senden, die Tastenkürzel für Persisch, Anki-Karten mit Bild, und das Bauen der Wörterbücher im Dockerfile.
+- Ton in Anki-Karten spielt das Gerät nicht ab, dort steht ♪.
 - Von unterwegs geht es über [Tailscale](https://tailscale.com): Home Assistant muss in deinem Tailnet sein, dann auf dem Gerät einmal
   `/home/root/folio/tunnel anmelden NAME_DES_HEIMSERVERS` starten und den Link öffnen. Ohne das gehen die Bereiche nur im Heimnetz.
 - Neue Notizbücher aus dem Abgleich brauchen einen Neustart der Oberfläche. Er kommt nur, wenn zehn Minuten niemand
