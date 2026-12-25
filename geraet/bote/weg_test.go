@@ -51,6 +51,9 @@ func TestHeimweg(t *testing.T) {
 		if (err == nil) != f.gut {
 			t.Error(f.name, err)
 		}
+		if w.ebenZu() == f.gut { // nur ein gescheiterter Versuch lässt die nächste Seite nicht warten
+			t.Error(f.name, "ebenZu", w.ebenZu())
+		}
 		if c != nil {
 			c.Close()
 		}

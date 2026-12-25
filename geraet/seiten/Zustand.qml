@@ -12,7 +12,7 @@ Item {
         spacing: 20
         Image {
             anchors.horizontalCenter: parent.horizontalCenter
-            source: zustand.lage === "" ? "" : "qrc:/ark/icons/" + ({ laden: "clock", netz: "wifi_off_alt", einrichten: "cog", fehler: "warning_circle", leer: "checkmark", nichts: "lens", zu: "clock" }[zustand.lage] || "information_circle")
+            source: zustand.lage === "" ? "" : "qrc:/ark/icons/" + ({ laden: "clock", netz: "wifi_off_alt", einrichten: "cog", fehler: "warning_circle", leer: "checkmark", nichts: "lens", zu: "clock", tasten: "keyboard" }[zustand.lage] || "information_circle")
             sourceSize.width: 64; sourceSize.height: 64
         }
         Text {

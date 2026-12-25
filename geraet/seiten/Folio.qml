@@ -64,8 +64,9 @@ FocusScope {
             Qt.inputMethod.show()
         }
     }
-    // Spicker und Bildschirmtastatur zugleich ließen keinen Platz: wer ins Feld tippt, will die Tastatur
-    Timer { running: folio.tastatur > 0 && dasPersisch.spicker; interval: 400; onTriggered: dasPersisch.spicker = false }
+    // Der Spicker ist ohne Type Folio selbst die Tastatur und setzt bei jedem Tipp den Fokus ins Feld: solange er offen
+    // ist, bleibt die Bildschirmtastatur unten. Ihr Knopf in der Titelzeile schließt den Spicker und holt sie.
+    Timer { running: folio.tastatur > 0 && dasPersisch.spicker; interval: 150; onTriggered: Qt.inputMethod.hide() }
     Netz { id: dasNetz; objectName: "netz"; aktiv: folio.aktiv }
     // Wer lange an einer Mail oder Frage tippt, fragt den Boten nicht: ohne dieses Lebenszeichen hielte der Abgleich
     // am Mac das Gerät für unbenutzt, startete xochitl neu und der Entwurf wäre weg.

@@ -350,7 +350,7 @@ FocusScope {
             id: blatt
             x: stil.rand
             y: stil.kopf + 28
-            width: Math.min(1240, parent.width - 2 * stil.rand)
+            width: stil.spalte(parent.width - 2 * stil.rand, 1240)
             height: unten.y - y - 28
             abstand: 14
             amEnde: true
@@ -488,7 +488,7 @@ FocusScope {
             id: spicker
             visible: na.persisch.spicker
             stil: na.stil
-            width: Math.min(1240, parent.width - 2 * stil.rand)
+            width: stil.spalte(parent.width - 2 * stil.rand, 1240)
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 16

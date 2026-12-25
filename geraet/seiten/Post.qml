@@ -339,7 +339,7 @@ FocusScope {
             width: parent.width
             height: parent.height - y - stil.fuss
             clip: true
-            readonly property int reihe: Math.max(100, Math.min(140, Math.floor(height / 9)))
+            readonly property int reihe: Math.max(100, Math.min(post.quer ? 140 : 180, Math.floor(height / 9)))   // hochkant füllen die neun Zeilen die Seite
             Repeater {
                 model: post.mails
                 Item {

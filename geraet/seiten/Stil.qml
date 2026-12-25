@@ -53,5 +53,7 @@ QtObject {
         const m = r ? "\u200f" : "\u200e"
         return m + t.replace(/\n/g, "\n" + m)
     }
+    // Lesebreite: quer eine begrenzte Spalte, hochkant die ganze Seite (sonst bliebe rechts ein schmaler leerer Streifen)
+    function spalte(platz, grenze) { return platz < 1500 ? platz : Math.min(grenze, platz) }
     function rein(t) { return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
 }

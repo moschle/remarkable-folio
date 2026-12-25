@@ -185,7 +185,7 @@ FocusScope {
     // ---------------------------------------------------------------- Üben
     Item {
         id: feld
-        visible: tp.ansicht === "ueben" && tp.hat
+        visible: tp.ansicht === "ueben" && tp.hat && !stil.finger
         anchors { left: parent.left; right: parent.right; top: oben.bottom; bottom: parent.bottom }
         readonly property real unten: tp.tasten ? tafel.y : height
 
@@ -266,6 +266,7 @@ FocusScope {
             id: tafel
             objectName: "tafel"
             visible: tp.tasten
+            tippbar: false
             stil: tp.stil
             sprache: tp.sprache
             ziel: tp.wink ? tp.soll : ""
@@ -283,6 +284,15 @@ FocusScope {
             anchors.bottomMargin: 24
             ort: tafel.ort
         }
+    }
+
+    // Ohne Type Folio gibt es nichts zu üben: Zehnfingerschreiben braucht Tasten
+    Zustand {
+        objectName: "ohneTasten"
+        stil: tp.stil
+        anchors { left: parent.left; right: parent.right; top: oben.bottom; bottom: parent.bottom }
+        lage: tp.ansicht === "ueben" && stil.finger ? "tasten" : ""
+        satz: "Type Folio anstecken"
     }
 
     // ---------------------------------------------------------------- Ergebnis

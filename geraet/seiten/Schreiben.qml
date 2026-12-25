@@ -26,6 +26,7 @@ FocusScope {
     signal hinaus(string wie, string hinweis)
 
     readonly property bool frisch: antwortAuf === ""
+    readonly property bool eng: width < 1500   // hochkant: die Adresse steht unter der Titelzeile, nicht neben sieben Knöpfen
     readonly property var form: /^[^\s@<>,;:"()\[\]]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/i
 
     function beginne(e) {
@@ -160,7 +161,8 @@ FocusScope {
         stil: sch.stil
         symbol: sch.signiert ? "calligraphy_pen" : sch.weiter ? "arrow_bend_up_right" : sch.frisch ? "text_edit" : "arrow_bend_up_left"   // Feder: geht mit Signatur hinaus
         titel: sch.titel
-        neben: sch.persisch.satz ? sch.persisch.satz : sch.lage === "fehler" && sch.satz ? sch.satz : sch.adresse
+        // Hochkant nehmen sieben Knöpfe dem Titel den Platz: die Adresse steht dann als eigene Zeile darunter
+        neben: sch.persisch.satz ? sch.persisch.satz : sch.lage === "fehler" && sch.satz ? sch.satz : sch.eng ? "" : sch.adresse
         lage: sch.lage
         gewaehlt: sch.persisch.an ? "tasten" : ""
         eingabe: function() { if (!anzeile.activeFocus && !betreffzeile.activeFocus) feld.forceActiveFocus() }
@@ -178,7 +180,20 @@ FocusScope {
         id: angaben
         x: stil.rand
         y: stil.kopf
-        width: Math.min(1120, parent.width - 2 * stil.rand)
+        width: stil.spalte(parent.width - 2 * stil.rand, 1120)
+        Text {
+            visible: sch.eng && sch.adresse !== ""
+            width: parent.width
+            height: 64
+            verticalAlignment: Text.AlignVCenter
+            text: sch.adresse
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            textFormat: Text.PlainText
+            color: stil.grau
+            font.family: stil.sans
+            font.pixelSize: stil.klein
+        }
         FocusScope {
             id: anfeld
             property alias text: anzeile.text
@@ -291,7 +306,7 @@ FocusScope {
         id: spicker
         visible: sch.persisch.spicker && !sch.waehlt
         stil: sch.stil
-        width: Math.min(1240, parent.width - 2 * stil.rand)
+        width: stil.spalte(parent.width - 2 * stil.rand, 1240)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 16
