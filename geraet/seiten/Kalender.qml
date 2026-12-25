@@ -160,11 +160,19 @@ FocusScope {
     // Hochkant: jeder Tag bekommt so viel Höhe, wie er braucht; reicht der Platz nicht, wird gerecht gekürzt.
     property var oben: [0, 0, 0, 0, 0, 0, 0]
     property var hoch: [0, 0, 0, 0, 0, 0, 0]
+    property int zeileH: 40               // hochkant: Höhe einer Terminzeile und Luft darunter
+    property int luftH: 6
     function teile(liste) {
-        const h = feld.height, mind = 96, bedarf = [], hs = [], ys = []
-        let offen = 0
-        for (const g of liste) bedarf.push(Math.max(mind, 22 + g.termine.length * 46 + 8))
-        for (const b of bedarf) offen += b
+        const h = feld.height, mind = 96, hs = [], ys = []
+        let offen = 0, bedarf = []
+        // Erst mit luftigen Zeilen; passt die Woche so nicht, rücken die Zeilen zusammen, bevor etwas hinter "+2" verschwindet
+        for (const stufe of [[40, 6], [38, 2], [34, 0]]) {
+            zeileH = stufe[0]; luftH = stufe[1]
+            bedarf = []; offen = 0
+            for (const g of liste) bedarf.push(Math.max(mind, 22 + g.termine.length * (zeileH + luftH) + 8))
+            for (const b of bedarf) offen += b
+            if (offen <= h) break
+        }
         if (offen <= h) {
             const zu = Math.floor((h - offen) / 7)
             for (const b of bedarf) hs.push(b + zu)
@@ -429,7 +437,7 @@ FocusScope {
                     height: kal.quer ? feld.height : kal.hoch[index]
 
                     function richte() {
-                        const r = kal.passe(rep, platz.height, kal.quer ? 22 : 6, 40)
+                        const r = kal.passe(rep, platz.height, kal.quer ? 22 : kal.luftH, kal.quer ? 40 : kal.zeileH)
                         if (!r) return
                         passt = r.passt
                         mehr = rep.count - r.passt
@@ -462,9 +470,9 @@ FocusScope {
                     Text {
                         x: kal.quer ? 64 : 48
                         y: 17
-                        width: zelle.modelData.heute || !kal.quer ? 60 : implicitWidth
+                        width: 60
                         height: 60
-                        horizontalAlignment: Text.AlignHCenter
+                        horizontalAlignment: zelle.modelData.heute || !kal.quer ? Text.AlignHCenter : Text.AlignLeft
                         verticalAlignment: Text.AlignVCenter
                         text: zelle.modelData.nr
                         font.family: stil.sans
@@ -494,7 +502,8 @@ FocusScope {
                                 readonly property bool gewaehlt: kal.selT === zelle.index && kal.selE === index
                                 readonly property bool balken: kal.quer && modelData.ganz
                                 width: platz.width + (balken && modelData.erster ? (modelData.tage - 1) * feld.spalte : 0)
-                                height: balken ? 44 : kal.quer ? worte.height : 40
+                                height: balken ? 44 : kal.quer ? worte.height : kal.zeileH
+                                onHeightChanged: if (!kal.quer) Qt.callLater(zelle.richte)
                                 Rectangle {
                                     visible: termin.balken && termin.modelData.erster
                                     anchors.fill: parent
@@ -1017,7 +1026,7 @@ FocusScope {
                 id: reihen
                 x: stil.rand
                 y: stil.kopf
-                width: Math.min(parent.width - 2 * stil.rand, 1100)
+                width: stil.spalte(parent.width - 2 * stil.rand, 1100)
                 Repeater {
                     model: [{ s: "text_t" }, { s: "calendar" }, { s: "clock" }, { s: "layers" }]
                     Item {

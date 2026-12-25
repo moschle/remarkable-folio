@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,6 +19,13 @@ type heimweg struct {
 	eingerichtet string // gibt es diese Datei, ist der Tunnel eingerichtet
 	vorsprung    time.Duration
 	imNetz       func() bool
+	zu           atomic.Int64 // wann zuletzt kein Weg zur Zentrale ging (UnixNano), 0: der letzte Versuch kam an
+}
+
+// ebenZu: Die Zentrale war eben auf keinem Weg zu erreichen. Eine Seite soll dann nicht noch einmal 20 s warten.
+func (f *heimweg) ebenZu() bool {
+	t := f.zu.Load()
+	return t != 0 && time.Since(time.Unix(0, t)) < 45*time.Second
 }
 
 func (f *heimweg) waehle(ctx context.Context, netz, adr string) (net.Conn, error) {
@@ -25,6 +33,7 @@ func (f *heimweg) waehle(ctx context.Context, netz, adr string) (net.Conn, error
 		c   net.Conn
 		err error
 	}
+	aussen := ctx
 	ctx, ab := context.WithTimeout(ctx, 20*time.Second)
 	defer ab()
 	aus := make(chan erg, 2)
@@ -72,6 +81,7 @@ func (f *heimweg) waehle(ctx context.Context, netz, adr string) (net.Conn, error
 						}
 					}
 				}()
+				f.zu.Store(0)
 				return e.c, nil
 			}
 			letzter = e.err
@@ -79,6 +89,9 @@ func (f *heimweg) waehle(ctx context.Context, netz, adr string) (net.Conn, error
 				tunnelAuf()
 			}
 		}
+	}
+	if aussen.Err() == nil { // wer die Seite verlässt, bricht ab: das sagt nichts über das Netz
+		f.zu.Store(time.Now().UnixNano())
 	}
 	return nil, letzter
 }

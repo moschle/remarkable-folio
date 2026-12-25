@@ -233,7 +233,7 @@ FocusScope {
             id: blatt
             x: stil.rand
             y: stil.kopf + 36
-            width: Math.min(1240, parent.width - 2 * stil.rand)
+            width: stil.spalte(parent.width - 2 * stil.rand, 1240)
             height: unten.y - y - 28
             abstand: 30
             amEnde: true
@@ -251,7 +251,7 @@ FocusScope {
                     Text {
                         id: wort
                         visible: !ein.ae
-                        readonly property int breit: ein.ich ? Math.round(ein.width * 0.72) : Math.min(ein.width, 1100)
+                        readonly property int breit: ein.ich ? Math.round(ein.width * 0.72) : stil.spalte(ein.width, 1100)
                         x: ein.ich ? ein.width - width : 0
                         width: ein.ich ? Math.min(implicitWidth, breit) : breit
                         text: ein.ae ? "" : stil.gerichtet(ein.modelData.text, ein.modelData.rtl)
@@ -434,7 +434,7 @@ FocusScope {
             id: spicker
             visible: cl.persisch.spicker && !cl.zu && unten.visible
             stil: cl.stil
-            width: Math.min(1240, parent.width - 2 * stil.rand)
+            width: stil.spalte(parent.width - 2 * stil.rand, 1240)
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 16

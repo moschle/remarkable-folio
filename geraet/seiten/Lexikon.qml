@@ -309,7 +309,7 @@ FocusScope {
         id: spicker
         visible: lx.persisch.spicker && lx.ansicht === "suche"
         stil: lx.stil
-        width: Math.min(1240, parent.width - 2 * stil.rand)
+        width: stil.spalte(parent.width - 2 * stil.rand, 1240)
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: stil.fuss

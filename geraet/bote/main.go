@@ -41,6 +41,7 @@ type bote struct {
 	tippenSperre sync.Mutex
 	entwuerfe    string // angefangene Mails, Fragen, Nachrichten: überstehen einen Neustart von xochitl
 	pdfSperre    sync.Mutex
+	weg          *heimweg
 }
 
 func main() {
@@ -72,8 +73,9 @@ func main() {
 		pool.AppendCertsFromPEM(pem)
 		t.TLSClientConfig = &tls.Config{RootCAs: pool, ServerName: "zentrale.folio"}
 	}
-	(&heimweg{tls: t.TLSClientConfig, direkt: kurzeWahl, tunnel: "127.0.0.1:8878", eingerichtet: filepath.Join(basis, "daten", "tunnel", "ziel"),
-		vorsprung: 1500 * time.Millisecond, imNetz: imNetz}).an(t)
+	b.weg = &heimweg{tls: t.TLSClientConfig, direkt: kurzeWahl, tunnel: "127.0.0.1:8878", eingerichtet: filepath.Join(basis, "daten", "tunnel", "ziel"),
+		vorsprung: 1500 * time.Millisecond, imNetz: imNetz}
+	b.weg.an(t)
 	b.netz = &http.Client{Transport: t}
 	b.schlange = neueSchlange(filepath.Join(basis, "daten", "schlange.json"), b.reiche)
 	b.post = filepath.Join(basis, "daten", "post")
@@ -292,6 +294,10 @@ func (b *bote) rufe(ctx context.Context, art, pfad string, koerper io.Reader, ne
 
 func (b *bote) live(w http.ResponseWriter, r *http.Request) {
 	p := mitFrage(r)
+	if b.weg != nil && b.weg.ebenZu() { // der Vorrat läuft im Hintergrund weiter und merkt, wenn das Netz zurück ist
+		ohneNetz(w)
+		return
+	}
 	s, d, err := b.weiter(r.Context(), "GET", p, nil, "", 25*time.Second)
 	if err != nil {
 		ohneNetz(w)

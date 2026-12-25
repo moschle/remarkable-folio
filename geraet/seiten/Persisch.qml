@@ -18,7 +18,9 @@ Item {
     onSpickerChanged: if (spicker) Qt.callLater(function() { Qt.inputMethod.hide() })
     function schalte() { an = !an; spicker = an }
     function setzeEin(feld, t) {
-        if (feld.selectionStart !== feld.selectionEnd) feld.remove(feld.selectionStart, feld.selectionEnd)
+        const wahl = feld.selectionStart !== feld.selectionEnd
+        if (wahl) feld.remove(feld.selectionStart, feld.selectionEnd)
+        if (t === "\b") { if (!wahl && feld.cursorPosition > 0) feld.remove(feld.cursorPosition - 1, feld.cursorPosition); return }
         feld.insert(feld.cursorPosition, t)
     }
     // true: erledigt, das Feld soll die Taste nicht mehr sehen
