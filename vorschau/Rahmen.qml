@@ -7,6 +7,7 @@ Rectangle {
     color: "white"
     property alias folio: folio
     property int zu: 0
+    property double folioTaste: 0
     readonly property int kopf: 114
 
     Image { x: 40; y: 33; source: "qrc:/ark/icons/burger"; sourceSize.width: 48; sourceSize.height: 48 }
@@ -16,6 +17,7 @@ Rectangle {
         Image { source: "qrc:/ark/icons/wifi_3"; sourceSize.width: 40; sourceSize.height: 40 }
         Image { source: "qrc:/ark/icons/battery_full"; sourceSize.width: 40; sourceSize.height: 40 }
     }
+    Uhr { objectName: "uhr"; anchors.horizontalCenter: parent.horizontalCenter; y: (rahmen.kopf - height) / 2 }
     Folio {
         id: folio
         objectName: "folio"

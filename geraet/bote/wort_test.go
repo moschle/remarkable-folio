@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Aus gesperrten Ordnern geht kein Wort an Claude; aus den eigenen Seiten (ohne Dokument) und aus freien Ordnern schon.
@@ -35,4 +36,45 @@ func TestWortClaude(t *testing.T) {
 	if len(kam) != 2 || strings.Contains(kam[0], "dokument") {
 		t.Fatal(kam)
 	}
+}
+
+// Ohne Netz und bei einer trägen Zentrale kommt die Bedeutung vom Gerät, sonst von der Zentrale.
+func TestWortOhneNetz(t *testing.T) {
+	datei := os.Getenv("FOLIO_WOERTER")
+	if datei == "" {
+		t.Skip("FOLIO_WOERTER fehlt")
+	}
+	defer func(g time.Duration) { wortGeduld = g }(wortGeduld)
+	wortGeduld = 200 * time.Millisecond
+	warte, status := time.Duration(0), 200
+	z := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(warte)
+		w.WriteHeader(status)
+		w.Write([]byte(`{"wort":"fern"}`))
+	}))
+	defer z.Close()
+	b := &bote{netz: z.Client(), woerter: &woerterbuch{datei: datei}, schlange: &schlange{}}
+	b.e.Zentrale = z.URL
+	frage := func(wort string) (int, string) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/z/wort", strings.NewReader(`{"wort":"`+wort+`","umfeld":"this is the `+wort+` of the book"}`))
+		r.SetPathValue("pfad", "wort")
+		b.auftrag(w, r)
+		return w.Code, w.Body.String()
+	}
+	soll := func(wort string, code int, teil string) {
+		t.Helper()
+		if c, s := frage(wort); c != code || !strings.Contains(s, teil) {
+			t.Error(wort, c, s)
+		}
+	}
+	soll("claims", 200, "fern")
+	warte = 600 * time.Millisecond
+	soll("claims", 200, "FreeDict")
+	soll("xyzzyq", 200, "fern") // hier unbekannt: dann doch warten
+	warte, status = 0, 502
+	soll("claims", 200, "FreeDict")
+	z.Close()
+	soll("claims", 200, `"wort":"claim"`)
+	soll("xyzzyq", 503, "erreichbar")
 }

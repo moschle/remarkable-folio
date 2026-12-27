@@ -375,7 +375,7 @@ FocusScope {
                 width: parent.width - 280
                 height: Math.min(6, Math.max(1, feld.lineCount)) * zh
                 clip: true
-                Zeichenart { id: art; anchors.fill: parent }
+                Zeichenart { id: art; anchors.fill: parent; ziel: feld }
                 TextEdit {
                     id: feld
                     width: parent.width

@@ -25,11 +25,13 @@ and the keyboard layout are German. It has been tested on one reMarkable 2 with 
 
 **Calendar**
 - week and month from Home Assistant, search
-- add events; changing or deleting them is not possible
+- add events
+- change and delete them over CalDAV once your calendar server is set in the options; recurring events are left alone
 
 **Anki**
 - study your decks on the device and sync with AnkiWeb
 - cards with images, formulas and tables; bury and suspend
+- keeps working offline, with a supply for 14 days and at most 1500 cards
 - no audio, the card shows ♪ instead
 
 **Claude**
@@ -40,6 +42,7 @@ and the keyboard layout are German. It has been tested on one reMarkable 2 with 
 **Reading and looking things up**
 - long press on a word in a PDF or e-book for the dictionary: English, French and Latin to German, Persian to English, German
   definitions; plain scans without a text layer do not work
+- optional dictionary on the device, so that lookups also work offline
 - save the word as an Anki card
 - search free scholarly encyclopedias, with a citation for each article
 - links in PDFs react to taps just beside them, and the page overview can show only pages with notes
@@ -47,15 +50,18 @@ and the keyboard layout are German. It has been tested on one reMarkable 2 with 
 
 **Writing**
 - two-way sync between Markdown files in an Obsidian folder and notebooks on the device (Mac only)
+- typeset typed text as a PDF, with Markdown and four fixed styles: essay, letter, manuscript page, proof
+- back up notebooks in the folder "Schreiben" to your home server as Markdown every 20 minutes, keeping earlier versions
 - type Persian with an on-screen key map, or have Claude turn transliteration into Persian script
 - touch typing course for the German and Persian layouts, works offline
 
 **Other**
+- a small clock in the header
 - Telegram and other chats through your own [Matrix gateway](https://github.com/moschle/kuckuck/tree/main/server/mp02-gateway); without it the entry stays empty
 - log in to public Wi-Fi pages such as libraries and Deutsche Bahn, unless they need JavaScript
 - list of PDFs on your home server, downloaded when needed
 
-Without a network the pages show the last known state. Replies and studied cards wait in a queue.
+Without a network the pages show the last known state, including the text of your latest mails. Replies and studied cards wait in a queue.
 
 ## Requirements
 
@@ -75,6 +81,10 @@ The device and Mac setup scripts have been run through on a test setup, includin
 3. `./aufspielen.sh` installs over USB and adds the entries. Once everything works: `./aufspielen.sh autostart`.
 4. For the text sync on the Mac: `mac/einrichten.sh`.
 5. Optional, signed replies: `python3 mac/signatur.py certificate.p12`, then enter its password in the app options.
+6. Optional, the offline dictionary: download the German Wiktionary extract from
+   [kaikki.org](https://kaikki.org/dictionary/downloads/de/), build `zentrale/fremdwoerter.db` as in `zentrale/Dockerfile`, install
+   `simplemma` and run `python3 zentrale/werkzeug/taschenwoerterbuch.py de-extract.jsonl.gz woerter.dat`. Copy the file to
+   `/home/root/folio/woerter.dat`. Without it, lookups need a network.
 
 **Back to the original:** run `/home/root/folio/ausbauen.sh` on the device. If the interface is not stable after the
 start, folio reverts by itself and turns off its autostart.

@@ -81,7 +81,7 @@ FocusScope {
         width: parent.width - 2 * stil.rand
         height: 88
         Image { anchors.verticalCenter: parent.verticalCenter; source: "qrc:/ark/icons/lens"; sourceSize.width: 40; sourceSize.height: 40 }
-        Zeichenart { id: art; anchors.fill: parent }
+        Zeichenart { id: art; anchors.fill: parent; ziel: suche }
         TextInput {
             id: suche
             focus: true

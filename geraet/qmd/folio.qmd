@@ -53,7 +53,7 @@ AFFECT /qml/device/view/navigator/Sidebar.qml
             LOCATE AFTER ArkControls.SidebarItem#filterMyFiles
             INSERT {
                 Repeater {
-                    model: [["kalender", "Kalender", "qrc:/ark/icons/calendar"], ["post", "Mail", "/home/root/folio/seiten/mail.svg"], ["nachrichten", "Nachrichten", "qrc:/ark/icons/send"], ["claude", "Claude", "/home/root/folio/seiten/claude.svg"], ["anki", "Anki", "qrc:/ark/icons/cards_three_image"], ["fachtexte", "Fachtexte", "qrc:/ark/icons/open_book"], ["lexikon", "Lexikon", "qrc:/ark/icons/lens"], ["tippen", "Tippen", "qrc:/ark/icons/keyboard"]].concat(root.folioMitWlan ? [["wlan", "WLAN-Anmeldung", "qrc:/ark/icons/globe"]] : [])
+                    model: [["kalender", "Kalender", "qrc:/ark/icons/calendar"], ["post", "Mail", "/home/root/folio/seiten/mail.svg"], ["nachrichten", "Nachrichten", "qrc:/ark/icons/send"], ["claude", "Claude", "/home/root/folio/seiten/claude.svg"], ["anki", "Anki", "qrc:/ark/icons/cards_three_image"], ["fachtexte", "Fachtexte", "qrc:/ark/icons/open_book"], ["lexikon", "Lexikon", "qrc:/ark/icons/lens"], ["pdf", "PDF", "qrc:/ark/icons/file_pdf"], ["tippen", "Tippen", "qrc:/ark/icons/keyboard"]].concat(root.folioMitWlan ? [["wlan", "WLAN-Anmeldung", "qrc:/ark/icons/globe"]] : [])
                     delegate: ArkControls.SidebarItem {
                         required property var modelData
                         objectName: "folio-" + modelData[0]
@@ -77,6 +77,7 @@ AFFECT /qml/device/view/navigator/Navigator.qml
         LOCATE AFTER sidebarOpen
         INSERT {
             property string folioSeite: ""
+            property double folioTaste: 0         // wann in einem Bereich zuletzt getippt wurde, die Uhr wartet darauf
             function folioZurueck() {
                 if (folioLader.visible && !sidebarOpen)
                     folioLader.forceActiveFocus();
@@ -172,7 +173,7 @@ AFFECT /qml/device/view/navigator/Navigator.qml
     END TRAVERSE
 END AFFECT
 
-; Kein Schriftzug in der Kopfzeile. Nur unsichtbar: Tippen führt wie im Original zu den Dateien.
+; Eine kleine Uhr (Uhr.qml) statt des Schriftzugs. Der ist nur unsichtbar: Tippen führt wie im Original zu den Dateien.
 AFFECT /qml/device/view/navigator/ContentHeader.qml
     TRAVERSE FocusScope#header
         TRAVERSE Image[.source="qrc:/qml/images/logo_remarkable_full.png"]
@@ -181,6 +182,15 @@ AFFECT /qml/device/view/navigator/ContentHeader.qml
                 opacity: 0
             }
         END TRAVERSE
+        LOCATE BEFORE Loader#topStatusIndication
+        INSERT {
+            Loader {
+                anchors.centerIn: parent
+                asynchronous: true
+                source: "file:///home/root/folio/seiten/Uhr.qml"
+                onLoaded: item.wach = Qt.binding(() => BatteryManager.displayState === BatteryManager.Normal)
+            }
+        }
     END TRAVERSE
 END AFFECT
 

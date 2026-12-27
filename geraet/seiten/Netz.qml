@@ -107,21 +107,29 @@ Item {
     // Erst der Vorrat, dann live. ziel(o, bild, live) nur, wenn sich gegenüber "zeigt" etwas geändert hat.
     // schluss(lage, satz): "" gut, "netz", "einrichten", "fehler"
     function lade(pfad, zeigt, ziel, schluss) {
-        const lauf = { live: false, bild: zeigt || "" }
-        if (!lauf.bild) hole("/vorrat/" + pfad, function(s, o) {
-            if (lauf.live || s !== 200 || !o) return
-            lauf.bild = bild(o)
-            ziel(o, lauf.bild, false)
-        }, 5000)
+        const lauf = { live: false, bild: zeigt || "", liest: !zeigt, dann: null }
+        // Ohne Netz ist die Absage oft schneller da als der Vorrat vom Speicher: dann erst den Vorrat zeigen
+        const ende = function(l, satz) {
+            if (lauf.liest) lauf.dann = function() { schluss(l, satz) }
+            else schluss(l, satz)
+        }
+        if (lauf.liest) hole("/vorrat/" + pfad, function(s, o) {
+            lauf.liest = false
+            if (!lauf.live && s === 200 && o) {
+                lauf.bild = bild(o)
+                ziel(o, lauf.bild, false)
+            }
+            if (lauf.dann) lauf.dann()
+        }, Math.min(5000, frist))
         hole("/z/" + pfad, function(s, o) {
-            lauf.live = true
             if (s === 200 && o) {
+                lauf.live = true
                 const b = bild(o)
                 if (b !== lauf.bild) { lauf.bild = b; ziel(o, b, true) }
                 schluss("", "")
-            } else if (s === 409 && o && o.einrichten) schluss("einrichten", o.fehler || "")
-            else if (s === 0 || s === 503 || s === 502 || s === 504) schluss("netz", "")
-            else schluss("fehler", o && o.fehler ? o.fehler : "")
+            } else if (s === 409 && o && o.einrichten) ende("einrichten", o.fehler || "")
+            else if (s === 0 || s === 503 || s === 502 || s === 504) ende("netz", "")
+            else ende("fehler", o && o.fehler ? o.fehler : "")
         })
     }
 }

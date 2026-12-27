@@ -24,6 +24,7 @@ FocusScope {
     property bool hatNachrichten: false
     property bool hatTippen: false
     property bool hatWlan: false
+    property bool hatPdf: false
     function merke() {
         if (seite === "kalender") hatKalender = true
         else if (seite === "post") hatPost = true
@@ -34,6 +35,7 @@ FocusScope {
         else if (seite === "nachrichten") hatNachrichten = true
         else if (seite === "tippen") hatTippen = true
         else if (seite === "wlan") hatWlan = true
+        else if (seite === "pdf") hatPdf = true
     }
     function frageClaude(dokument) {
         hatClaude = true
@@ -143,6 +145,14 @@ FocusScope {
             enabled: !folio.sperre
             focus: visible
             sourceComponent: Tippen { objectName: "tippen"; stil: derStil; netz: dasNetz; aktiv: folio.aktiv && folio.seite === "tippen"; focus: true; onSchliessen: folio.schliessen() }
+        }
+        Loader {
+            anchors.fill: parent
+            active: folio.hatPdf
+            visible: folio.seite === "pdf"
+            enabled: !folio.sperre
+            focus: visible
+            sourceComponent: Pdf { objectName: "pdf"; stil: derStil; netz: dasNetz; aktiv: folio.aktiv && folio.seite === "pdf"; focus: true; onSchliessen: folio.schliessen() }
         }
         Loader {
             anchors.fill: parent

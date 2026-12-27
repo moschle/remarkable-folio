@@ -255,3 +255,50 @@ def test_auszeichnung():
     assert [x.get("reich") for x in z] == ["<b>eins</b>", "<b>zwei <i>x</i></b><i> y</i> 1 &lt; 2", "<b>Kanon</b>!"]
     assert "reich" not in als_zeilen(zeilen("schlicht"))[0]
     assert zeilen("[anki:play:a:0]") == ["♪"] and zeilen("a [sound:x.mp3]") == ["a"]
+
+
+def test_plan_fuer_ohne_netz(voll, monkeypatch):
+    daten, ids = voll
+    col = sammlung(daten / "anki")
+    col.sched.set_due_date([ids[0]], "3")
+    col.sched.set_due_date([ids[1]], "0")
+    col.sched.bury_cards([ids[2]])
+    weit = karte(col, "weit", "weg")
+    col.sched.set_due_date([weit], "40")
+    col.close()
+    with App(daten) as a:
+        s, p = a.get("/anki/plan")
+        assert s == 200
+        k = {x["id"]: x for x in p["karten"]}
+        assert set(k) == set(ids)
+        jetzt = time.time()
+        assert k[ids[1]]["ab"] == 0 and k[ids[1]]["art"] == 2 and len(k[ids[1]]["stufen"]) == 4
+        assert k[ids[0]]["ab"] == p["bis"] + 2 * 86400 and "stufen" not in k[ids[0]]
+        assert k[ids[2]]["ab"] == p["bis"] > jetzt and k[ids[2]]["art"] == 0
+        st = {x["name"]: x for x in p["stapel"]}["Persisch"]
+        assert (st["neu_heute"], st["wdh_heute"], st["neu_tag"], st["wdh_tag"], st["lern"], st["wieder"]) == (1, 1, 20, 200, [60, 600], [600])
+        s, d = a.get(f"/anki/inhalt?ids={ids[0]},{ids[1]},5")
+        assert s == 200 and d["karten"]["5"] is None and d["karten"][str(ids[1])]["antwort"][0]["bild"]
+        assert d["karten"][str(ids[0])]["frage"][0]["text"] == "کتاب"
+        assert a.get("/anki/inhalt?ids=")[0] == 400
+        monkeypatch.setattr(anki_, "HOECHSTENS", 3)
+        assert {x["id"] for x in a.get("/anki/plan")[1]["karten"]} == {ids[1], ids[3], ids[4]}   # was heute dran ist
+    alt = {x["id"]: x["f"] for x in p["karten"]}
+    (daten / "anki" / "collection.media").mkdir(exist_ok=True)
+    (daten / "anki" / "collection.media" / "h.jpg").write_bytes(b"x")
+    with App(daten) as a:
+        neu = {x["id"]: x["f"] for x in a.get("/anki/plan")[1]["karten"]}
+        assert neu[ids[1]] != alt[ids[1]] and neu[ids[4]] == alt[ids[4]]
+
+
+def test_fristen_laufen_ab_der_antwort(voll):
+    daten, ids = voll
+    with App(daten) as a:
+        assert a.tu("/anki/antwort", karte=ids[0], note=4, zeit=iso(-3 * 1440))[1]["gewertet"]
+        assert a.tu("/anki/antwort", karte=ids[1], note=4, zeit=iso())[1]["gewertet"]
+        assert a.tu("/anki/antwort", karte=ids[4], note=1, zeit=iso(-60))[1]["gewertet"]
+    col = sammlung(daten / "anki")
+    da, frisch, lernt = (col.get_card(ids[i]) for i in (0, 1, 4))
+    assert da.due - col.sched.today == da.ivl - 3 and frisch.due - col.sched.today == frisch.ivl
+    assert lernt.queue == 1 and lernt.due < time.time() - 3000
+    col.close()

@@ -144,7 +144,7 @@ FocusScope {
                 }
                 const k = namen.indexOf(t.kalender)
                 g.termine.push({ titel: trenne(t.titel || "–"), ort: t.ort || "", notiz: t.notiz || "", kalender: t.kalender || "", zeit: z, strich: k < 0 ? 0 : k % 6,
-                    ganz: !!t.ganz, spur: spur.has(t) ? spur.get(t) : 0, erster: g.tag === vt || g === liste[0],
+                    roh: t, ganz: !!t.ganz, spur: spur.has(t) ? spur.get(t) : 0, erster: g.tag === vt || g === liste[0],
                     tage: liste.filter(function(x) { return x.tag >= g.tag && x.tag <= bt }).length })
             }
         }
@@ -318,6 +318,34 @@ FocusScope {
         }
     }
     property var entwurf: null            // angefangener Termin, bleibt beim Schließen erhalten
+    property var aenderung: null          // der Termin, der gerade geändert wird (wie ihn die Zentrale geliefert hat)
+    function aendere(t) {
+        if (!t || !t.von) return
+        aenderung = t
+        formLader.tag = t.von.substr(0, 10)
+        ansicht = "neu"
+    }
+    function wocheVon(t) {
+        const d = stil.tag(t.von)
+        d.setDate(d.getDate() - (d.getDay() + 6) % 7)
+        return d
+    }
+    // Sofort zeigen, was sich geändert hat; die Zentrale bestätigt beim nächsten Abgleich. neu fehlt: gelöscht.
+    function ersetzt(alt, neu) {
+        for (const m in wochen) {
+            const l = wochen[m].o.termine, n = l.filter(function(x) { return !(x.titel === alt.titel && x.von === alt.von && x.kalender === alt.kalender) })
+            if (n.length !== l.length) { wochen[m].o.termine = n; wochen[m].bild = "x" }
+        }
+        aenderung = null
+        if (neu) {
+            const m0 = wocheVon(neu), m = stil.iso(m0)
+            if (wochen[m]) { wochen[m].o.termine.push(neu); wochen[m].bild = "x" }
+            montag = m0
+        }
+        selT = -1; selE = -1
+        ansicht = "woche"
+        zeige(false)
+    }
     function angelegt(t) {
         entwurf = null
         // sofort zeigen, die Zentrale bestätigt beim nächsten Abgleich
@@ -674,13 +702,33 @@ FocusScope {
             focus: true
             readonly property var liste: kal.tage[kal.offenT] ? kal.tage[kal.offenT].termine : []
             readonly property var t: liste[kal.offenE] || ({ titel: "", ort: "", notiz: "", kalender: "", zeit: "", strich: 0 })
+            property string lage: ""
+            property string satz: ""
+            property bool sicher: false       // Löschen braucht zwei Griffe: es gibt kein Zurück
+            onTChanged: { sicher = false; satz = ""; lage = "" }
             function schritt(n) {
                 const e = kal.offenE + n
                 if (e >= 0 && e < liste.length) kal.oeffne(kal.offenT, e)
             }
+            function loesche() {
+                const a = t.roh
+                if (!a || lage === "wartet") return
+                if (!sicher) { sicher = true; satz = "Noch einmal: löschen"; return }
+                lage = "wartet"; satz = ""
+                kal.netz.sende("/z/kalender/loeschen", { kalender: a.kalender, titel: a.titel, von: a.von, bis: a.bis || a.von, ganz: !!a.ganz }, function(s, o) {
+                    sicher = false
+                    if (s === 200) { lage = ""; kal.ersetzt(a, null) }
+                    else if (s === 0 || s === 503) lage = "netz"
+                    else { lage = "fehler"; satz = o && o.fehler ? o.fehler : "" }
+                })
+            }
             Keys.onPressed: function(ev) {
                 ev.accepted = true
-                switch (stil.taste(ev)) {
+                const k = stil.taste(ev)
+                if (k !== Qt.Key_D && k !== Qt.Key_Delete && sicher) { sicher = false; satz = "" }
+                switch (k) {
+                case Qt.Key_E: kal.aendere(t.roh); break
+                case Qt.Key_D: case Qt.Key_Delete: loesche(); break
                 case Qt.Key_Escape: case Qt.Key_Backspace: case Qt.Key_Return: case Qt.Key_Enter: kal.ansicht = "woche"; break
                 case Qt.Key_Left: case Qt.Key_Up: schritt(-1); break
                 case Qt.Key_Right: case Qt.Key_Down: case Qt.Key_Space: schritt(1); break
@@ -690,13 +738,17 @@ FocusScope {
             Kopf {
                 stil: kal.stil
                 titel: kal.lang[kal.offenT] + ", " + kal.tage[kal.offenT].nr + ". " + kal.monate[kal.stil.tag(kal.tage[kal.offenT].tag).getMonth()]
-                neben: tv.liste.length > 1 ? (kal.offenE + 1) + " / " + tv.liste.length : ""
-                taten: tv.liste.length > 1
+                lage: tv.lage
+                neben: tv.satz || (tv.liste.length > 1 ? (kal.offenE + 1) + " / " + tv.liste.length : "")
+                taten: (tv.liste.length > 1
                        ? [{ s: "arrow_left", n: "zu" }, { s: "chevron_left", n: "vor", aus: kal.offenE === 0 }, { s: "chevron_right", n: "nach", aus: kal.offenE >= tv.liste.length - 1 }]
-                       : [{ s: "arrow_left", n: "zu" }]
+                       : [{ s: "arrow_left", n: "zu" }]).concat([{ s: "text_edit", n: "aendern", aus: !tv.t.roh }, { s: "trashcan", n: "weg", aus: !tv.t.roh }])
                 onTat: function(n) {
+                    if (n !== "weg" && tv.sicher) { tv.sicher = false; tv.satz = "" }
                     if (n === "vor") tv.schritt(-1)
                     else if (n === "nach") tv.schritt(1)
+                    else if (n === "aendern") kal.aendere(tv.t.roh)
+                    else if (n === "weg") tv.loesche()
                     else kal.ansicht = "woche"
                 }
             }
@@ -919,12 +971,28 @@ FocusScope {
             property string satz: ""
             onFChanged: ziffern = ""
             Component.onCompleted: {
+                const a = kal.aenderung
+                if (a) {
+                    const min = function(t) { return +t.substr(11, 2) * 60 + +t.substr(14, 2) }
+                    eingabe.text = a.titel
+                    k = Math.max(0, kal.kalender.indexOf(a.kalender))
+                    if (a.ganz) {
+                        von = -1
+                        tage = Math.max(1, Math.min(60, Math.round((kal.stil.tag((a.bis || a.von).substr(0, 10)) - kal.stil.tag(a.von.substr(0, 10))) / 86400000) + 1))
+                    } else {
+                        von = min(a.von)
+                        const d = Math.round((kal.stil.tag((a.bis || a.von).substr(0, 10)) - kal.stil.tag(a.von.substr(0, 10))) / 86400000)
+                        bis = a.bis && a.bis.length > 10 ? Math.max(von + 5, Math.min(von + 1435, min(a.bis) + 1440 * d)) : von + 60
+                    }
+                    return
+                }
                 const e = kal.entwurf
                 if (!e) return
                 eingabe.text = e.titel
                 tag = e.tag; von = e.von; bis = e.bis; k = e.k; tage = e.tage || 1
             }
             function weg() {
+                if (kal.aenderung) { kal.aenderung = null; kal.ansicht = "woche"; return }
                 kal.entwurf = eingabe.text.trim() ? { titel: eingabe.text, tag: tag, von: von, bis: bis, k: k, tage: tage } : null
                 kal.ansicht = "woche"
             }
@@ -947,7 +1015,7 @@ FocusScope {
                 if (f === 1) tag = kal.plus(tag, n)
                 else if (f === 2) { if (von === 0 && n < 0) von = -1; else setzeVon((von < 0 ? start() - 15 * n : von) + 15 * n) }      // unter 00:00 liegt "ganztägig", auch für den Finger
                 else if (f === 3) { if (von < 0) tage = Math.max(1, Math.min(60, tage + n)); else setzeBis(bis + 15 * n) }
-                else if (f === 4 && kal.kalender.length) k = (k + n + kal.kalender.length) % kal.kalender.length
+                else if (f === 4 && kal.kalender.length && !kal.aenderung) k = (k + n + kal.kalender.length) % kal.kalender.length   // ein Termin bleibt in seinem Kalender
             }
             function zeit(z) {
                 // "9" 09:00, "14" 14:00, "930" 09:30, "1430" 14:30
@@ -989,6 +1057,16 @@ FocusScope {
                 }
                 lage = "wartet"
                 satz = ""
+                const alt = kal.aenderung
+                if (alt) {
+                    o.kalender = alt.kalender; o.ort = alt.ort || ""; o.notiz = alt.notiz || ""
+                    kal.netz.sende("/z/kalender/aendern", { alt: { kalender: alt.kalender, titel: alt.titel, von: alt.von, bis: alt.bis || alt.von, ganz: !!alt.ganz }, neu: o }, function(s, a) {
+                        if (s === 200) { lage = ""; kal.ersetzt(alt, o) }
+                        else if (s === 0 || s === 503) lage = "netz"
+                        else { lage = "fehler"; satz = a && a.fehler ? a.fehler : "" }
+                    })
+                    return
+                }
                 kal.netz.sende("/z/kalender", o, function(s, a) {
                     if (s === 200 || s === 202) { lage = ""; kal.angelegt(o) }
                     else if (s === 0 || s === 503) lage = "netz"
@@ -1013,7 +1091,7 @@ FocusScope {
             Kopf {
                 id: fkopf
                 stil: kal.stil
-                symbol: "plus"
+                symbol: kal.aenderung ? "text_edit" : "plus"
                 titel: kal.monate[form.tag.getMonth()]
                 eingabe: function() { form.f = 0; eingabe.forceActiveFocus() }
                 lage: form.lage
@@ -1021,7 +1099,7 @@ FocusScope {
                 taten: [{ s: "arrow_left", n: "zu" }, { s: "checkmark", n: "ja" }]
                 onTat: function(n) { if (n === "ja") form.sichere(); else form.weg() }
             }
-            Zeichenart { id: art; x: stil.rand; y: stil.kopf; width: reihen.width; height: 112 }
+            Zeichenart { id: art; x: stil.rand; y: stil.kopf; width: reihen.width; height: 112; ziel: eingabe }
             Column {
                 id: reihen
                 x: stil.rand

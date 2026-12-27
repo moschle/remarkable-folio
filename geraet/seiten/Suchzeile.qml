@@ -35,7 +35,7 @@ Item {
         width: parent.width - x - 176
         height: parent.height
         clip: true
-        Zeichenart { id: schnell; anchors.fill: parent }
+        Zeichenart { id: schnell; anchors.fill: parent; ziel: feld }
         TextInput {
             id: feld
             anchors.fill: parent

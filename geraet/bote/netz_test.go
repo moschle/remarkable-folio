@@ -73,10 +73,10 @@ func TestSchlange(t *testing.T) {
 	// Zurücknehmen streicht die jüngste wartende Anki-Antwort, nichts anderes
 	s.dazu(wartend{Pfad: "anki/antwort", Kennung: "a3"})
 	s.dazu(wartend{Pfad: "post/gelesen", Kennung: "m3"})
-	if weg, hat := s.nimmLetzte("anki/antwort", "anki/weglegen"); !weg || !hat || s.laenge() != 3 || s.liste[2].Kennung != "m3" {
+	if weg, hat := s.nimmLetzte("anki/antwort", "anki/weglegen"); weg != "a3" || !hat || s.laenge() != 3 || s.liste[2].Kennung != "m3" {
 		t.Fatal("nimmLetzte", s.liste)
 	}
-	if weg, hat := s.nimmLetzte("anki/antwort"); weg || hat {
+	if weg, hat := s.nimmLetzte("anki/antwort"); weg != "" || hat {
 		t.Fatal("nimmLetzte ohne wartende Antwort")
 	}
 }

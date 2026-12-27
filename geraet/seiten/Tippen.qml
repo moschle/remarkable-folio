@@ -189,7 +189,10 @@ FocusScope {
         anchors { left: parent.left; right: parent.right; top: oben.bottom; bottom: parent.bottom }
         readonly property real unten: tp.tasten ? tafel.y : height
 
-        Zeichenart { id: schnell; objectName: "schnell"; anchors.fill: parent }
+        // Drei kleine Flächen statt der ganzen Seite: der Satz, die Tasten, die Finger. Gezeichnet wird nur, was sich darin ändert.
+        Zeichenart { id: schnell; objectName: "schnell"; y: satz.y; width: parent.width; height: satz.height; halten: feld.visible }
+        Zeichenart { visible: tafel.visible; x: tafel.x; y: tafel.y; width: tafel.width; height: tafel.height; halten: feld.visible }
+        Zeichenart { visible: haende.visible; x: haende.x; y: haende.y; width: haende.width; height: haende.height; halten: feld.visible }
 
         Row {                                       // wie weit in der Runde
             x: stil.rand; y: 36
@@ -202,7 +205,6 @@ FocusScope {
                     color: index < tp.nr ? "black" : "white"
                     border.width: 1
                     border.color: index === tp.nr ? "black" : "#999999"
-                    Rectangle { visible: parent.index === tp.nr; width: Math.round(parent.width * tp.pos / Math.max(1, tp.vorlage.length)); height: parent.height; color: "black" }
                 }
             }
         }
@@ -255,7 +257,6 @@ FocusScope {
                         horizontalAlignment: tp.fa ? Text.AlignRight : Text.AlignLeft
                         text: wort.modelData.t.substr(0, Math.max(0, tp.pos - wort.modelData.von))
                         textFormat: Text.PlainText
-                        color: stil.grau
                         font.family: soll.font.family
                         font.pixelSize: satz.schrift
                     }

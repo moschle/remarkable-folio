@@ -10,6 +10,7 @@ import aiohttp
 from aiohttp import web
 
 from app import MERKEN, Fehler
+import caldav
 
 log = logging.getLogger("zentrale.kalender")
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -269,7 +270,71 @@ def einrichten(app, optionen, daten):
         vorrat.veraltet(eid, d["von"], d.get("bis") or d["von"])
         return web.json_response({"ok": True})
 
+    def zeiten(d):
+        """-> (von, bis, ganz) wie in den Terminen: Tage oder Zeitpunkte"""
+        try:
+            if d.get("ganz"):
+                von, bis = date.fromisoformat(d["von"][:10]), date.fromisoformat((d.get("bis") or d["von"])[:10])
+                if bis < von:
+                    raise Fehler(400, "Das Ende liegt vor dem Beginn.")
+                return von, bis, True
+            von, bis = zeitpunkt(d["von"]), zeitpunkt(d["bis"])
+            if bis <= von:
+                raise Fehler(400, "Das Ende liegt nicht nach dem Beginn.")
+            return von, bis, False
+        except (KeyError, TypeError, ValueError):
+            raise Fehler(400, "Beginn oder Ende ist ungültig.") from None
+
+    async def am_server(request, tun):
+        """Ändern und Löschen: den alten Termin beschreibt "alt" oder die Anfrage selbst."""
+        d = await request.json()
+        alt = d.get("alt") if isinstance(d, dict) and "alt" in d else d
+        if not isinstance(alt, dict) or not str(alt.get("titel") or "").strip():
+            raise Fehler(400, "Anfrage ungültig.")
+        eid, name = next((k for k in kalender if alt.get("kalender") in (k[1], k[0])), (None, None))
+        if not eid:
+            raise Fehler(400, "Unbekannter Kalender.")
+        z = caldav.zugang(optionen)
+        if not z:
+            raise Fehler(409, "Der Zugang zum Kalenderserver ist nicht eingetragen.", einrichten=True)
+        von, bis, ganz = zeiten(alt)
+        server = caldav.Kalenderserver(*z)
+        for versuch in (name, eid.split(".", 1)[-1]):   # der Kalender heißt am Server wie am Folio oder wie in Home Assistant
+            try:
+                await tun(server, versuch, str(alt["titel"]), von, ganz, d)
+                break
+            except Fehler as e:
+                if e.status != 422 or "Dieser Kalender" not in str(e) or versuch != name:
+                    raise
+        try:    # Home Assistant fragt den Server sonst erst nach einer Viertelstunde wieder
+            await ha("POST", "/services/homeassistant/update_entity", json={"entity_id": eid}, frist=20)
+        except (aiohttp.ClientError, TimeoutError):
+            pass
+        vorrat.veraltet(eid, alt["von"], alt.get("bis") or alt["von"])
+        return eid
+
+    async def loeschen(request):
+        async def tun(server, k, titel, von, ganz, _):
+            await server.loesche(k, titel, von, ganz)
+        await am_server(request, tun)
+        return web.json_response({"ok": True})
+
+    async def aendern(request):
+        async def tun(server, k, titel, von, ganz, d):
+            n = d.get("neu")
+            if not isinstance(n, dict) or not str(n.get("titel") or "").strip():
+                raise Fehler(400, "Der Titel fehlt.")
+            nv, nb, ng = zeiten(n)
+            await server.aendere(k, titel, von, ganz, {"titel": str(n["titel"]).strip(), "von": nv, "bis": nb, "ganz": ng,
+                                                      "ort": str(n.get("ort") or ""), "notiz": str(n.get("notiz") or "")})
+        d = await request.json()
+        eid = await am_server(request, tun)
+        vorrat.veraltet(eid, d["neu"]["von"], d["neu"].get("bis") or d["neu"]["von"])
+        return web.json_response({"ok": True})
+
     app.on_startup.append(start)
     app.on_cleanup.append(ende)
     app.router.add_get("/kalender", lesen)
+    app.router.add_post("/kalender/loeschen", loeschen)
+    app.router.add_post("/kalender/aendern", aendern)
     app.router.add_post("/kalender", anlegen)

@@ -42,6 +42,9 @@ type bote struct {
 	entwuerfe    string // angefangene Mails, Fragen, Nachrichten: überstehen einen Neustart von xochitl
 	pdfSperre    sync.Mutex
 	weg          *heimweg
+	anki         *ankiVorrat
+	woerter      *woerterbuch
+	texte        string // welche Fassung jedes Textes die Zentrale schon hat
 }
 
 func main() {
@@ -81,11 +84,20 @@ func main() {
 	b.post = filepath.Join(basis, "daten", "post")
 	b.tippen = filepath.Join(basis, "daten", "tippen.json")
 	b.entwuerfe = filepath.Join(basis, "daten", "entwuerfe.json")
+	b.texte = filepath.Join(basis, "daten", "texte.json")
+	b.anki = neuerAnkiVorrat(filepath.Join(basis, "daten", "anki"))
+	b.schlange.geleert = func(bereich string) {
+		if bereich == "anki" {
+			b.anki.wecke()
+		}
+	}
+	b.woerter = &woerterbuch{datei: env("FOLIO_WOERTER", filepath.Join(basis, "woerter.dat"))}
 	b.raeumePost()
 	os.RemoveAll(b.eingang)
 	os.MkdirAll(b.eingang, 0o700)
 	go b.schlange.lauf()
 	go b.vorholen()
+	go b.ankiLauf()
 	srv := &http.Server{Addr: env("FOLIO_ADRESSE", "127.0.0.1:8877"), Handler: b.wege(), ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
@@ -194,6 +206,7 @@ func (b *bote) wege() http.Handler {
 	m.HandleFunc("POST /claude/uebernehmen", b.uebernehmen)
 	m.HandleFunc("POST /ablegen", b.ablegen)
 	m.HandleFunc("POST /post/senden", b.mailSenden)
+	m.HandleFunc("POST /satz", b.satz)
 	m.HandleFunc("POST /fachtexte/laden", b.fachtextLaden)
 	m.HandleFunc("GET /fachtexte/geladen", func(w http.ResponseWriter, r *http.Request) {
 		m, err := b.dok.alle()
@@ -298,12 +311,23 @@ func (b *bote) live(w http.ResponseWriter, r *http.Request) {
 		ohneNetz(w)
 		return
 	}
+	// Warten noch Antworten, zeigte die Zentrale diese Karten noch einmal: erst sie hinaus, sonst gilt der Vorrat
+	istAnki := b.anki != nil && (r.PathValue("pfad") == "anki" || r.PathValue("pfad") == "anki/karten")
+	if istAnki && !b.schlange.wartetBisLeer("anki", 4*time.Second, func() bool { return b.weg != nil && b.weg.ebenZu() }) {
+		ohneNetz(w)
+		return
+	}
 	s, d, err := b.weiter(r.Context(), "GET", p, nil, "", 25*time.Second)
 	if err != nil {
 		ohneNetz(w)
 		return
 	}
-	if s == 200 {
+	if s == 200 && istAnki {
+		if b.anki.aelter(10 * time.Minute) {
+			b.anki.wecke()
+		}
+		b.schlange.wecke()
+	} else if s == 200 {
 		if merkbar(r) {
 			b.vorrat.lege(p, d)
 		}
@@ -327,6 +351,20 @@ func merkbar(r *http.Request) bool {
 }
 
 func (b *bote) ausVorrat(w http.ResponseWriter, r *http.Request) {
+	if p := r.PathValue("pfad"); b.anki != nil && (p == "anki" || p == "anki/karten") {
+		var o any
+		if p == "anki" {
+			o = b.anki.liste()
+		} else {
+			o = b.anki.karten(r.URL.Query().Get("stapel"))
+		}
+		if o == nil {
+			w.WriteHeader(204)
+			return
+		}
+		antwort(w, 200, o)
+		return
+	}
 	d, zeit, ok := b.vorrat.hole(mitFrage(r))
 	if !ok {
 		w.WriteHeader(204)
@@ -345,8 +383,17 @@ func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 		fehler(w, 400, "Der Auftrag ist unlesbar.")
 		return
 	}
-	if p == "anki/antwort" || p == "anki/weglegen" {
-		b.vorrat.ohneKarte(d)
+	k := kennung(r)
+	if b.anki != nil && bereich(p) == "anki" {
+		b.anki.unterwegs(1)
+		defer b.anki.unterwegs(-1)
+		if p == "anki/antwort" || p == "anki/weglegen" {
+			b.anki.tat(p, k, d)
+		}
+	}
+	if p == "wort" {
+		b.wort(w, r, d)
+		return
 	}
 	// Diese Wege haben eigene Routen, die gesperrte Ordner prüfen
 	if p == "wort/claude" || p == "claude/frage" || p == "claude/uebernehmen" || p == "claude/bereit" {
@@ -355,25 +402,31 @@ func (b *bote) auftrag(w http.ResponseWriter, r *http.Request) {
 	}
 	// Die letzte Antwort wartet noch: dann wird sie hier gestrichen. Die Zentrale nähme sonst die Karte davor zurück.
 	if p == "anki/zurueck" {
-		if weg, hat := b.schlange.nimmLetzte("anki/antwort", "anki/weglegen"); weg {
+		if weg, hat := b.schlange.nimmLetzte("anki/antwort", "anki/weglegen"); weg != "" {
+			b.anki.zurueck(weg)
 			antwort(w, 200, map[string]bool{"ok": true})
 			return
 		} else if hat {
-			fehler(w, 409, "Die Antwort ist schon unterwegs.")
+			fehler(w, 423, "Die Antwort ist gerade unterwegs.") // gleich noch einmal
 			return
 		}
 	}
-	b.gibAb(w, r, wartend{Pfad: p, Kennung: kennung(r), Daten: d})
+	if s := b.gibAb(w, r, wartend{Pfad: p, Kennung: k, Daten: d}); p == "anki/zurueck" && s == 200 {
+		b.anki.zurueck("")
+		b.anki.wecke()
+	}
 }
 
-// gibAb reicht einen Auftrag weiter; ohne Netz wartet er, wenn er warten darf.
-func (b *bote) gibAb(w http.ResponseWriter, r *http.Request, o wartend) {
-	// Reihenfolge wahren: wartet schon etwas, stellt sich Neues hinten an.
-	if aufschiebbar[o.Pfad] && b.schlange.laenge() > 0 {
+// gibAb reicht einen Auftrag weiter; ohne Netz wartet er, wenn er warten darf. Zurück kommt der Status für die Seite.
+func (b *bote) gibAb(w http.ResponseWriter, r *http.Request, o wartend) int {
+	// Reihenfolge wahren: wartet schon etwas, stellt sich Neues hinten an. Beim Lernen ohne Netz wartet auch die erste
+	// Antwort sofort, statt erst einen Weg zu suchen.
+	ohne := b.weg != nil && b.weg.zu.Load() != 0 && (bereich(o.Pfad) == "anki" || o.Pfad == "wort/karte")
+	if aufschiebbar[o.Pfad] && (ohne || b.schlange.laenge() > 0) {
 		b.schlange.dazu(o)
 		b.schlange.wecke()
 		antwort(w, 202, map[string]bool{"wartet": true})
-		return
+		return 202
 	}
 	s, a, err := b.reiche(context.WithoutCancel(r.Context()), o)
 	if err != nil || (aufschiebbar[o.Pfad] && voruebergehend(s, a)) {
@@ -381,15 +434,16 @@ func (b *bote) gibAb(w http.ResponseWriter, r *http.Request, o wartend) {
 			b.schlange.dazu(o)
 			b.schlange.wecke() // sonst schläft die Schlange bis zu einer Stunde weiter
 			antwort(w, 202, map[string]bool{"wartet": true})
-			return
+			return 202
 		}
 		ohneNetz(w)
-		return
+		return 503
 	}
 	if o.Datei != "" {
 		os.Remove(o.Datei)
 	}
 	roh(w, s, a)
+	return s
 }
 
 // Große Anhänge brauchen unterwegs länger: eine Minute und je 100 kB eine Sekunde.
@@ -693,8 +747,54 @@ func (b *bote) fachtextLaden(w http.ResponseWriter, r *http.Request) {
 	b.eingelegt(w, q.Titel+".x", ordner, a)
 }
 
+// satz lässt einen Text vom Gerät als PDF setzen und legt es für den Import in denselben Ordner bereit.
+func (b *bote) satz(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		ID   string `json:"id"`
+		Stil string `json:"stil"`
+	}
+	if json.NewDecoder(r.Body).Decode(&q) != nil {
+		fehler(w, 400, "Der Auftrag ist unlesbar.")
+		return
+	}
+	m, err := b.dok.erlaubt(q.ID, true) // ohne KI, deshalb auch aus den gesperrten Ordnern, wie bei Mailanhängen
+	if err != nil {
+		fehler(w, 409, "Dieser Text ist nicht mehr da.")
+		return
+	}
+	d, err := b.dok.seiten(q.ID, true)
+	if err != nil || len(d.Seiten) == 0 {
+		fehler(w, 409, "„"+m.Name+"“ ist leer.")
+		return
+	}
+	j, _ := json.Marshal(map[string]any{"name": m.Name, "stil": q.Stil, "seiten": d.Seiten})
+	s, a, err := b.weiter(context.WithoutCancel(r.Context()), "POST", "satz", j, kennung(r), 170*time.Second)
+	if err != nil {
+		ohneNetz(w)
+		return
+	}
+	if s != 200 {
+		roh(w, s, a)
+		return
+	}
+	var f struct {
+		PDF     []byte `json:"pdf"`
+		Stil    string `json:"stil"`
+		Hinweis string `json:"hinweis"`
+	}
+	if json.Unmarshal(a, &f) != nil {
+		fehler(w, 502, "Das PDF ist nicht angekommen.")
+		return
+	}
+	name := []rune(m.Name) // jede Fassung trägt ihre Zeit, dateiname() kürzt bei 80 Zeichen
+	if len(name) > 50 {
+		name = name[:50]
+	}
+	b.eingelegt(w, string(name)+", "+f.Stil+" "+time.Now().Format("02.01. 15.04.05")+".x", m.Eltern, f.PDF, f.Hinweis)
+}
+
 // eingelegt legt eine Datei für den Import bereit.
-func (b *bote) eingelegt(w http.ResponseWriter, name, ordner string, a []byte) {
+func (b *bote) eingelegt(w http.ResponseWriter, name, ordner string, a []byte, hinweis ...string) {
 	endung := ""
 	switch {
 	case bytes.HasPrefix(a, []byte("%PDF")):
@@ -711,7 +811,7 @@ func (b *bote) eingelegt(w http.ResponseWriter, name, ordner string, a []byte) {
 		fehler(w, 500, "Auf dem Gerät ist kein Platz.")
 		return
 	}
-	antwort(w, 200, map[string]any{"ok": true, "datei": pfad, "ordner": ordner, "name": dateiname(name)})
+	antwort(w, 200, map[string]any{"ok": true, "datei": pfad, "ordner": ordner, "name": dateiname(name), "hinweis": strings.Join(hinweis, " ")})
 }
 
 func dateiname(n string) string {

@@ -1,5 +1,5 @@
 name: reMarkable-Zentrale
-version: "0.5.7"
+version: "0.5.11"
 slug: remarkable_zentrale
 description: Kalender, Post, Claude, Anki und Nachrichten für das reMarkable
 arch:
@@ -25,6 +25,7 @@ options:
   claude_bis: 24
   anki_benutzer: ""
   anki_passwort: ""
+  absender: ""
 schema:
   schluessel: password
   kalender:
@@ -46,3 +47,7 @@ schema:
   claude_bis: int(0,24)
   anki_benutzer: str
   anki_passwort: password
+  absender: str?
+  kalender_caldav_adresse: str?
+  kalender_caldav_name: str?
+  kalender_caldav_passwort: password?

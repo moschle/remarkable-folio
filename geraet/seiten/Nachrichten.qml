@@ -29,9 +29,9 @@ FocusScope {
     property string offen: ""               // id des Chats
     readonly property alias entwurf: feld.text
     property string name: ""
-    property var verlauf: []                // neueste Seite vom Server
-    property var frueher: []                // davor nachgeladen
+    property var verlauf: []                // alles Bekannte dieses Chats, alt nach neu
     property string vor: ""                 // Marke für noch Älteres
+    property bool neuesUnten: false         // Neues ist da, wird aber erst auf der letzten Seite gezeigt
     property string bildChat: ""
     property bool hatChat: false
     property bool laedtAeltere: false
@@ -51,10 +51,8 @@ FocusScope {
         if (aktiv) frisch()
         netz.entwurf("nachrichten", function(o) { for (const id in o) if (entwuerfe[id] === undefined) entwuerfe[id] = o[id] })
     }
-    function frisch() {
-        lade()
-        if (ansicht === "chat") ladeChat()
-    }
+    // Im Chat nur den Chat: die Liste dahinter lädt, wenn sie wieder zu sehen ist
+    function frisch() { if (ansicht === "chat") ladeChat(); else lade() }
 
     // ---------------------------------------------------------------- Laden
     function lade() {
@@ -95,11 +93,13 @@ FocusScope {
         offen = c.id
         name = c.name
         verlauf = []
-        frueher = []
+        zeilen.clear()
         vor = ""
         bildChat = ""
         hatChat = false
-        blatt.amEnde = true
+        neuesUnten = false
+        rolle.merk = 0
+        rolle.amEnde = true
         lage = ""
         ansicht = "chat"
         feld.text = entwuerfe[offen] || ""
@@ -107,31 +107,70 @@ FocusScope {
         feld.forceActiveFocus()
         ladeChat()
     }
+    // Fügt die neueste Seite an das Bekannte an. true: kein Anschluss (oder erster Stand), der Verlauf beginnt neu.
+    function nimm(neu) {
+        const da = {}, texte = {}
+        for (const m of neu) { da[m.id] = true; if (m.ich) texte[m.text] = true }
+        // eben Gesendetes bleibt stehen, auch wenn diese Antwort noch von vorher stammt
+        const eben = verlauf.filter(function(m) { return m.eben && Date.now() - m.eben < 60000 && !da[m.id] && !(m.id === "neu" && texte[m.text]) })
+        const alt = verlauf.filter(function(m) { return !m.eben })
+        const i0 = alt.findIndex(function(m) { return da[m.id] })
+        verlauf = (i0 < 0 ? [] : alt.slice(0, i0)).concat(neu, eben)
+        return i0 < 0
+    }
+    function minuten(z) { return z ? new Date(+z.substr(0, 4), +z.substr(5, 2) - 1, +z.substr(8, 2), +z.substr(11, 2), +z.substr(14, 2)).getTime() / 60000 : 0 }
+    readonly property var monate: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+    function tagwort(z) {
+        const t = z.substr(0, 10), jetzt = new Date(), g = new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate() - 1)
+        if (t === stil.iso(jetzt)) return "Heute"
+        if (t === stil.iso(g)) return "Gestern"
+        const d = stil.tag(t)
+        return ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][d.getDay()] + "., " + d.getDate() + ". " + monate[d.getMonth()] + (d.getFullYear() !== jetzt.getFullYear() ? " " + d.getFullYear() : "")
+    }
+    // Bringt die Zeilen auf den Stand des Verlaufs und fasst dabei nur an, was sich geändert hat:
+    // unveränderte Nachrichten behalten ihre Fläche und werden nicht neu gezeichnet.
+    function zeige() {
+        const l = verlauf, r = []
+        for (let i = 0; i < l.length; i++) {
+            const m = l[i], d = i > 0 ? l[i - 1] : null, n = i + 1 < l.length ? l[i + 1] : null
+            const tag = !d || d.zeit.substr(0, 10) !== m.zeit.substr(0, 10)
+            const eng = !tag && d.ich === m.ich && d.von === m.von && minuten(m.zeit) - minuten(d.zeit) < 10
+            const weiter = n !== null && n.zeit.substr(0, 10) === m.zeit.substr(0, 10) && n.ich === m.ich && n.von === m.von && minuten(n.zeit) - minuten(m.zeit) < 10
+            r.push({ mid: m.id, j: JSON.stringify(m), tag: tag ? tagwort(m.zeit) : "", kopf: !eng && !m.ich && m.von !== "" && m.von !== name, eng: eng, fuss: !weiter })
+        }
+        if (zeilen.count && r.length) {
+            const erste = zeilen.get(0).mid
+            const p = r.findIndex(function(x) { return x.mid === erste })
+            if (p > 0) zeilen.insert(0, r.slice(0, p))       // Älteres kommt davor, das Übrige bleibt
+        }
+        for (let i = 0; i < r.length; i++) {
+            if (i >= zeilen.count) { zeilen.append(r[i]); continue }
+            const z = zeilen.get(i), x = r[i]
+            if (z.mid !== x.mid || z.j !== x.j || z.tag !== x.tag || z.kopf !== x.kopf || z.eng !== x.eng || z.fuss !== x.fuss) zeilen.set(i, x)
+        }
+        if (zeilen.count > r.length) zeilen.remove(r.length, zeilen.count - r.length)
+        neuesUnten = false
+    }
     function ladeChat() {
         const id = offen
         netz.lade("nachrichten/chat?id=" + encodeURIComponent(id), bildChat, function(o, b, live) {
             if (id !== offen) return
             bildChat = b
-            const amSchluss = blatt.seite >= blatt.seiten - 1
-            if (!frueher.length) vor = o.vor || ""
-            else {
-                // Lücke vermeiden: was aus der neuesten Seite herausrutscht, gehört jetzt zum Früheren
-                const da = {}
-                for (const m of o.nachrichten) da[m.id] = true
-                frueher = frueher.concat(verlauf.filter(function(m) { return !da[m.id] && m.id !== "neu" }))
-            }
-            blatt.amEnde = amSchluss
-            verlauf = o.nachrichten || []
+            const neuAn = nimm(o.nachrichten || [])
+            if (neuAn) vor = o.vor || ""
             hatChat = true
+            // Wer zurückgeblättert hat, liest: die Seite bleibt stehen, ein Pfeil im Kopf meldet das Neue
+            if (rolle.amEnde || neuAn || !zeilen.count) zeige(); else neuesUnten = true
             if (live) melde()
         }, function(l, s) {
             if (id !== offen) return
             if (!sendet) { lage = l; satz = s }
-            if (l === "") melde()
+            if (l === "") { melde(); warte() }
+            else if (l !== "einrichten") spaeter.restart()
         })
     }
     function melde() {
-        if (!aktiv || ansicht !== "chat") return
+        if (!aktiv || ansicht !== "chat" || !rolle.amEnde) return
         for (let i = verlauf.length - 1; i >= 0; i--) {
             const m = verlauf[i]
             if (m.ich) continue
@@ -145,18 +184,25 @@ FocusScope {
     function aeltere() {
         if (!vor || laedtAeltere) return
         laedtAeltere = true
-        const id = offen, vorher = blatt.seiten
+        const id = offen
         netz.hole("/z/nachrichten/chat?id=" + encodeURIComponent(id) + "&vor=" + encodeURIComponent(vor), function(s, o) {
             laedtAeltere = false
             if (id !== offen) return
             if (s !== 200 || !o) { lage = s === 0 || s === 503 ? "netz" : "fehler"; return }
             vor = o.vor || ""
-            blatt.amEnde = false
-            frueher = (o.nachrichten || []).concat(frueher)
-            Qt.callLater(function() { blatt.ordne(); blatt.seite = Math.max(0, blatt.seiten - vorher - 1) })
+            const da = {}
+            for (const m of verlauf) da[m.id] = true
+            const mehr = (o.nachrichten || []).filter(function(m) { return !da[m.id] })
+            if (!mehr.length) return
+            rolle.amEnde = false
+            rolle.merk = rolle.seiten
+            verlauf = mehr.concat(verlauf)
+            zeige()
         })
     }
-    function zurueck() { if (!blatt.zurueck()) aeltere(); else blatt.amEnde = false }
+    function zurueck() { if (!rolle.zurueck()) aeltere() }
+    function weiter() { if (rolle.vor() && rolle.amEnde) { if (neuesUnten) zeige(); melde() } }
+    function zumEnde() { rolle.amEnde = true; rolle.seite = rolle.seiten - 1; if (neuesUnten) zeige(); melde() }
 
     // ---------------------------------------------------------------- Schreiben
     function merke() {
@@ -184,9 +230,10 @@ FocusScope {
                 if (id !== offen) return
                 feld.text = ""
                 lage = ""
-                blatt.amEnde = true
-                verlauf = verlauf.concat([{ id: o.id || "neu", zeit: stil.iso(new Date()) + "T" + stil.zwei(new Date().getHours()) + ":" + stil.zwei(new Date().getMinutes()), von: "", ich: true, art: "text", text: t, rtl: stil.rtl(t) }])
+                verlauf = verlauf.concat([{ id: o && o.id || "neu", zeit: stil.iso(new Date()) + "T" + stil.zwei(new Date().getHours()) + ":" + stil.zwei(new Date().getMinutes()), von: "", ich: true, art: "text", text: t, rtl: stil.rtl(t), eben: Date.now() }])
                 bildChat = "x"
+                rolle.amEnde = true
+                zeige()
                 return
             }
             if (id !== offen) return
@@ -214,7 +261,7 @@ FocusScope {
         if (ansicht === "chat") {
             if (k === Qt.Key_Escape) zurListe()
             else if (k === Qt.Key_PageUp) zurueck()
-            else if (k === Qt.Key_PageDown) blatt.vor()
+            else if (k === Qt.Key_PageDown) weiter()
             else ev.accepted = false
         } else if (k === Qt.Key_Escape) { if (sucht) sucheZu(); else if (archiv) zumArchiv(false); else schliessen() }
         else if (lenke(ev)) return
@@ -253,13 +300,16 @@ FocusScope {
             onLos: na.oeffne(na.sel)
             onZu: na.sucheZu()
         }
+        // Feste Zeilen, die ihren Chat nachschlagen: ändert sich die Liste, zeichnet nur die Zeile neu, deren Inhalt anders ist
         Repeater {
-            model: na.chats.slice(na.seite * na.je, (na.seite + 1) * na.je)
+            model: na.je
             Item {
                 id: zeile
-                required property var modelData
                 required property int index
                 readonly property int nr: na.seite * na.je + index
+                readonly property var leer: ({ name: "", zeile: "", zeit: "", neu: 0 })
+                readonly property var modelData: na.chats[nr] || leer
+                visible: nr < na.chats.length
                 y: stil.kopf + (na.sucht ? 88 : 0) + index * 112
                 width: na.width
                 height: 112
@@ -334,6 +384,7 @@ FocusScope {
     }
 
     // ---------------------------------------------------------------- Chat
+    ListModel { id: zeilen }
     Item {
         anchors.fill: parent
         visible: na.ansicht === "chat"
@@ -341,114 +392,211 @@ FocusScope {
             stil: na.stil
             titel: na.name
             eingabe: function() { feld.forceActiveFocus() }
-            neben: na.persisch.satz || (na.lage === "fehler" ? na.satz : "")
+            neben: na.persisch.satz || (na.lage === "fehler" ? na.satz : rolle.seiten > 1 ? (rolle.seite + 1) + " / " + rolle.seiten : "")
             lage: na.laedtAeltere ? "wartet" : na.lage === "laden" || na.lage === "einrichten" ? "" : na.lage
-            taten: [{ s: "arrow_left", n: "zu" }]
-            onTat: na.zurListe()
+            taten: na.neuesUnten ? [{ s: "arrow_down", n: "ende" }, { s: "arrow_left", n: "zu" }] : [{ s: "arrow_left", n: "zu" }]
+            onTat: function(n) { if (n === "ende") na.zumEnde(); else na.zurListe() }
         }
-        Blatt {
-            id: blatt
+        // Der Verlauf, seitenweise und vom Ende her geteilt: das Neueste steht immer direkt über dem Feld.
+        Item {
+            id: rolle
             x: stil.rand
-            y: stil.kopf + 28
-            width: stil.spalte(parent.width - 2 * stil.rand, 1240)
-            height: unten.y - y - 28
-            abstand: 14
-            amEnde: true
-            Repeater {
-                model: na.frueher.concat(na.verlauf)
-                Item {
-                    id: ein
-                    required property var modelData
-                    required property int index
-                    readonly property var davor: index > 0 ? (index - 1 < na.frueher.length ? na.frueher[index - 1] : na.verlauf[index - 1 - na.frueher.length]) : null
-                    readonly property bool ich: modelData.ich
-                    // Zeit und Name nur, wo etwas Neues beginnt
-                    readonly property bool kopf: !davor || davor.ich !== ich || davor.von !== modelData.von || davor.zeit.substr(0, 13) !== modelData.zeit.substr(0, 13)
-                    readonly property string inhalt: modelData.art === "text" || modelData.text ? modelData.text
-                        : modelData.art === "sprache" ? "Sprachnachricht" + (modelData.dauer ? "  " + modelData.dauer : "")
-                        : modelData.art === "video" ? "Video" + (modelData.dauer ? "  " + modelData.dauer : "")
-                        : modelData.art === "gesperrt" ? "Noch nicht lesbar" : modelData.art === "bild" ? "" : "Datei"
-                    width: blatt.width
-                    height: spalte.height
-                    Column {
-                        id: spalte
-                        x: ein.ich ? parent.width - width : 0
-                        width: Math.round(parent.width * 0.74)
-                        spacing: 4
+            y: stil.kopf + 8
+            width: parent.width - 2 * stil.rand
+            height: unten.y - y - 20
+            clip: true
+            property int seite: 0
+            property var anfaenge: [0]
+            property var enden: [0]
+            property bool ersteOben: false      // die älteste Seite füllt sich von oben, statt als Rest unten zu hängen
+            readonly property int seiten: anfaenge.length
+            property bool amEnde: true
+            property int merk: 0                // Seitenzahl vor dem Nachladen von Älterem
+            readonly property int i: Math.min(seite, seiten - 1)
+            readonly property bool oben: ersteOben && i === 0
+            readonly property int breit: Math.min(1000, Math.round(width * (width < 1500 ? 0.78 : 0.62)))
+
+            onHeightChanged: ordne()
+            onWidthChanged: ordne()
+            function vor() { if (seite < seiten - 1) { seite++; if (seite === seiten - 1) amEnde = true; return true } return false }
+            function zurueck() { if (seite > 0) { amEnde = false; seite--; return true } return false }
+            function ordne() {
+                const h = height
+                if (h <= 0) return
+                const st = [], k = spalte.children
+                for (let n = 0; n < k.length; n++) {
+                    const c = k[n]
+                    if (c.zh === undefined || !c.visible || c.height <= 0) continue
+                    if (c.height <= h) { st.push([c.y, c.y + c.height]); continue }
+                    // länger als eine Seite: zwischen den Zeilen teilen
+                    let o = c.y, u = c.y + c.ab + c.zh
+                    const ende = c.y + c.height
+                    while (u + c.zh <= ende - 12) { st.push([o, u]); o = u; u += c.zh }
+                    st.push([o, ende])
+                }
+                const a = [], e = []
+                for (let n = st.length - 1; n >= 0;) {
+                    const ende = st[n][1]
+                    let j = n
+                    while (j > 0 && ende - st[j - 1][0] <= h) j--
+                    a.unshift(st[j][0]); e.unshift(ende)
+                    n = j - 1
+                }
+                if (!a.length) { a.push(0); e.push(0) }
+                if (a.length > 1) {
+                    let j = 0
+                    while (j + 1 < st.length && st[j + 1][1] - st[0][0] <= h) j++
+                    a[0] = st[0][0]; e[0] = st[j][1]
+                }
+                ersteOben = a.length > 1
+                anfaenge = a
+                enden = e
+                // Nach dem Nachladen die Seite vor der bisher ältesten zeigen. War es die einzige, steht sie jetzt am Schluss.
+                if (merk > 0) { seite = Math.max(0, a.length - merk - (merk === 1 ? 1 : 0)); amEnde = seite === a.length - 1; merk = 0 }
+                else if (amEnde || seite > a.length - 1) seite = a.length - 1
+            }
+
+            Column {
+                id: spalte
+                width: parent.width
+                y: rolle.oben ? -rolle.anfaenge[rolle.i] : rolle.height - rolle.enden[rolle.i]
+                onPositioningComplete: rolle.ordne()
+                Repeater {
+                    model: zeilen
+                    Item {
+                        id: ein
+                        required property string mid
+                        required property string j
+                        required property string tag
+                        required property bool kopf
+                        required property bool eng
+                        required property bool fuss
+                        readonly property var m: JSON.parse(j)
+                        readonly property bool ich: m.ich
+                        readonly property bool bild: m.art === "bild"
+                        readonly property bool echt: m.art === "text" || !!m.text
+                        readonly property string inhalt: echt ? m.text
+                            : m.art === "sprache" ? "Sprachnachricht" + (m.dauer ? "  " + m.dauer : "")
+                            : m.art === "video" ? "Video" + (m.dauer ? "  " + m.dauer : "")
+                            : m.art === "gesperrt" ? "Noch nicht lesbar" : bild ? "" : "Datei"
+                        readonly property int zh: 46
+                        readonly property int ab: blase.y + innen.y
+                        width: spalte.width
+                        height: blase.y + blase.height
                         Text {
-                            visible: ein.kopf
-                            topPadding: ein.index > 0 ? 14 : 0
-                            anchors.right: ein.ich ? parent.right : undefined
-                            text: (ein.modelData.von && ein.modelData.von !== na.name ? ein.modelData.von + "  ·  " : "") + (ein.modelData.zeit.substr(0, 10) === stil.iso(new Date()) ? "" : stil.wann(ein.modelData.zeit) + " ") + ein.modelData.zeit.substr(11, 5)
-                            textFormat: Text.PlainText
+                            id: datum
+                            visible: ein.tag !== ""
+                            width: parent.width
+                            height: visible ? 80 : 0
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: ein.tag
                             color: stil.grau
-                            font.family: stil.schrift(ein.modelData.von, stil.sans)
-                            font.pixelSize: 24
-                        }
-                        Image {
-                            visible: ein.modelData.art === "bild"
-                            anchors.right: ein.ich ? parent.right : undefined
-                            width: 560; height: visible ? 420 : 0
-                            horizontalAlignment: ein.ich ? Image.AlignRight : Image.AlignLeft
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
-                            source: visible ? na.netz.bote + "/z/nachrichten/bild?id=" + encodeURIComponent(na.offen) + "&nachricht=" + encodeURIComponent(ein.modelData.id) : ""
-                            Image { anchors.centerIn: parent; visible: parent.status !== Image.Ready; source: "qrc:/ark/icons/" + (parent.status === Image.Error ? "warning_circle" : "clock"); sourceSize.width: 48; sourceSize.height: 48 }
+                            font.family: stil.sans; font.pixelSize: 24
                         }
                         Text {
-                            id: wort
-                            visible: text !== ""
-                            anchors.right: ein.ich ? parent.right : undefined
-                            width: Math.min(implicitWidth, parent.width)
-                            text: stil.gerichtet(ein.inhalt, ein.modelData.rtl)
+                            id: wer
+                            visible: ein.kopf
+                            x: 2
+                            y: datum.height + (ein.tag !== "" ? 0 : 26)
+                            height: visible ? 38 : 0
+                            width: rolle.breit
+                            elide: Text.ElideRight
+                            maximumLineCount: 1
+                            text: ein.m.von
                             textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            color: ein.modelData.art === "text" || ein.modelData.text ? "black" : stil.grau
-                            horizontalAlignment: ein.modelData.rtl ? Text.AlignRight : Text.AlignLeft
-                            font.family: ein.modelData.rtl ? stil.persisch : stil.schrift(ein.inhalt, stil.sans)
-                            font.pixelSize: 32
-                            lineHeight: 46; lineHeightMode: Text.FixedHeight
+                            font.family: stil.schrift(text, stil.sans)
+                            font.pixelSize: 24
+                            font.weight: Font.DemiBold
+                        }
+                        Rectangle {
+                            id: blase
+                            x: ein.ich ? parent.width - width : 0
+                            y: ein.kopf ? wer.y + wer.height : datum.height + (ein.tag !== "" ? 0 : ein.eng ? 8 : 26)
+                            width: innen.width + 2 * innen.x
+                            height: innen.height + 2 * innen.y
+                            radius: 20
+                            color: ein.ich ? "#e4e4e4" : "white"
+                            border.width: ein.ich ? 0 : stil.linie
+                            border.color: "black"
+                            Column {
+                                id: innen
+                                x: ein.bild && ein.inhalt === "" ? 12 : 24; y: ein.bild ? 12 : 13
+                                spacing: 8
+                                Image {
+                                    id: foto
+                                    visible: ein.bild
+                                    // Die Höhe steht fest, damit beim Eintreffen des Bildes nichts verrutscht
+                                    height: visible ? 300 : 0
+                                    width: status === Image.Ready && implicitHeight > 0 ? Math.max(120, Math.min(560, Math.round(implicitWidth * 300 / implicitHeight))) : 400
+                                    fillMode: Image.PreserveAspectFit
+                                    asynchronous: true
+                                    source: visible ? na.netz.bote + "/z/nachrichten/bild?id=" + encodeURIComponent(na.offen) + "&nachricht=" + encodeURIComponent(ein.mid) : ""
+                                    Image { anchors.centerIn: parent; visible: parent.status !== Image.Ready; source: "qrc:/ark/icons/" + (parent.status === Image.Error ? "warning_circle" : "clock"); sourceSize.width: 48; sourceSize.height: 48 }
+                                }
+                                Text {
+                                    id: wort
+                                    visible: text !== ""
+                                    width: Math.min(implicitWidth, rolle.breit - 2 * innen.x)
+                                    text: stil.gerichtet(ein.inhalt, ein.m.rtl)
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    color: ein.echt ? "black" : stil.grau
+                                    horizontalAlignment: ein.m.rtl ? Text.AlignRight : Text.AlignLeft
+                                    font.family: ein.m.rtl ? stil.persisch : stil.schrift(ein.inhalt, stil.sans)
+                                    font.pixelSize: 32
+                                    lineHeight: ein.zh; lineHeightMode: Text.FixedHeight
+                                }
+                            }
+                        }
+                        Text {
+                            visible: ein.fuss
+                            x: ein.ich ? blase.x - width - 16 : blase.x + blase.width + 16
+                            anchors.bottom: blase.bottom
+                            anchors.bottomMargin: 10
+                            text: ein.m.zeit.substr(11, 5)
+                            color: stil.grau
+                            font.family: stil.sans; font.pixelSize: 22
                         }
                     }
                 }
             }
+            Rectangle {
+                // deckt ab, was von der Nachbarseite hereinragt
+                readonly property int voll: rolle.enden[rolle.i] - rolle.anfaenge[rolle.i]
+                y: rolle.oben ? voll : 0
+                width: parent.width
+                height: Math.max(0, parent.height - voll)
+                color: "white"
+            }
         }
-        MouseArea { x: blatt.x; y: blatt.y; width: blatt.width / 3; height: blatt.height; onClicked: na.zurueck() }
-        MouseArea { x: blatt.x + blatt.width * 2 / 3; y: blatt.y; width: blatt.width / 3; height: blatt.height; onClicked: blatt.vor() }
+        MouseArea { x: rolle.x; y: rolle.y; width: rolle.width / 3; height: rolle.height; onClicked: na.zurueck() }
+        MouseArea { x: rolle.x + rolle.width * 2 / 3; y: rolle.y; width: rolle.width / 3; height: rolle.height; onClicked: na.weiter() }
         Zustand {
             stil: na.stil
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: blatt.top
-            anchors.bottom: blatt.bottom
+            anchors.top: rolle.top
+            anchors.bottom: rolle.bottom
             lage: na.hatChat ? "" : na.lage === "" ? "laden" : na.lage
             satz: na.satz
-        }
-        Text {
-            anchors.right: parent.right
-            anchors.rightMargin: stil.rand
-            anchors.bottom: unten.top
-            anchors.bottomMargin: 8
-            visible: blatt.seiten > 1
-            text: (blatt.seite + 1) + " / " + blatt.seiten
-            color: stil.grau
-            font.family: stil.sans; font.pixelSize: stil.klein
         }
         Item {
             id: unten
             x: stil.rand
             width: parent.width - 2 * stil.rand
-            height: Math.max(96, rahmen.height + 44)
-            y: parent.height - height - 24 - (spicker.visible ? spicker.height + 20 : 0)
+            height: rahmen.height + 40
+            y: parent.height - height - 20 - (spicker.visible ? spicker.height + 20 : 0)
             Rectangle { width: parent.width; height: stil.linie; color: "black" }
             Item {
                 id: rahmen
                 readonly property int zh: Math.max(30, Math.round(feld.cursorRectangle.height))
-                y: 24
+                y: 20
                 width: parent.width - 280
-                height: Math.min(6, Math.max(1, feld.lineCount)) * zh
+                // Zwei Zeilen sind immer frei: erst ab der dritten rückt der Verlauf, und nur dann zeichnet er neu
+                height: Math.min(6, Math.max(2, feld.lineCount)) * zh
                 clip: true
-                Zeichenart { id: art; anchors.fill: parent }
+                Zeichenart { id: art; anchors.fill: parent; ziel: feld }
                 TextEdit {
                     id: feld
                     width: parent.width
@@ -469,7 +617,7 @@ FocusScope {
                             if (ev.modifiers & Qt.ShiftModifier) feld.insert(feld.cursorPosition, "\n")
                             else na.los()
                         } else if (k === Qt.Key_Up && feld.cursorRectangle.y < 4) na.zurueck()
-                        else if (k === Qt.Key_Down && feld.cursorRectangle.y + feld.cursorRectangle.height > feld.contentHeight - 4) blatt.vor()
+                        else if (k === Qt.Key_Down && feld.cursorRectangle.y + feld.cursorRectangle.height > feld.contentHeight - 4) na.weiter()
                         else ev.accepted = false
                     }
                 }

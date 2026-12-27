@@ -1,7 +1,7 @@
 # Folio: Aufbau und Schnittstelle
 
 Ziel: reMarkable 2 (Software 3.29.0.153) mit Type Folio als Hauptgerät. Die Bereiche sind echte Einträge in der
-originalen Seitenleiste: Kalender, Mail, Nachrichten, Claude, Anki, Fachtexte, Lexikon, Tippen. Texte entstehen nur im Original.
+originalen Seitenleiste: Kalender, Mail, Nachrichten, Claude, Anki, Fachtexte, Lexikon, PDF, Tippen. Texte entstehen nur im Original.
 
     Seiten (QML in xochitl)  ->  Bote (Go, auf dem Gerät, 127.0.0.1:8877)  ->  Zentrale (Python, Heimserver, :8788)
 
@@ -24,7 +24,7 @@ POST /z/<pfad>                weiterreichen. Ohne Netz: Pfade kalender, post/ant
                               anki/weglegen, wort/karte kommen in die Warteschlange -> 202 {"wartet": true}. Andere -> 503.
                               Antwortet die Zentrale mit 502 (ihr Ziel fällt aus), bleiben nur die Aufträge dieses Bereichs liegen
                               (kalender, post, anki, wort), die anderen gehen weiter hinaus. anki/zurueck streicht zuerst die jüngste
-                              noch wartende Antwort (200), ist sie gerade unterwegs: 409. wort/claude, claude/frage, claude/uebernehmen,
+                              noch wartende Antwort (200), ist sie gerade unterwegs: 423. wort/claude, claude/frage, claude/uebernehmen,
                               claude/bereit gehen nie über /z (404), nur über die eigenen Routen mit Ordnerprüfung.
 GET  /stand                   {"netz": bool, "wartet": n}
 GET  /wlan                    {"stand": "offen"|"anmelden"|"aus"}, höchstens alle 20 s eine Anfrage ins Netz
@@ -50,6 +50,10 @@ GET  /kalender?von=&bis= -> {"stand","termine":[{"titel","ort","notiz","kalender
      Gelesen werden nur die Kalender aus den Optionen.
      ganztägig: von/bis nur Tage, bis = letzter Tag einschließlich. Doppelte (gleiche Zeit+Titel) nur einmal. Sortiert, ganztägige zuerst.
 POST /kalender {"titel","von","bis","ganz","kalender"} -> calendar.create_event. {"ok":true}.
+
+POST /kalender/loeschen {"kalender","titel","von","bis","ganz"}; POST /kalender/aendern {"alt":{...},"neu":{"titel","von","bis","ganz","ort","notiz"}}
+     direkt am Kalenderserver (caldav.py, Optionen kalender_caldav_adresse/_name/_passwort; ohne sie 409 einrichten). Gefunden wird über
+     Kalender, Titel und Beginn; genau ein Termin muss passen. Serientermine: 422. Woanders geändert: 409. In der Terminansicht: Stift (E) ändert, Papierkorb (D, zweimal) löscht; ohne Netz geht beides nicht.
 
 ### Post (IMAP/SMTP, mehrere Konten, KI-frei)
 GET  /post?seite=1[&ordner=gesendet|papierkorb] -> {"stand","mails":[{"id","konto","von","adresse","betreff","zeit","neu":bool,"anhang":bool}],"seiten":n,"fehler":[konto]} 9 je Seite, neueste zuerst nach Ankunft, ohne ordner der Posteingang
@@ -120,6 +124,12 @@ Der Bote merkt sich warten, bild und ältere Seiten nicht. Senden kommt nie in d
 Mailanhänge wählt man selbst, deshalb gelten die gesperrten Ordner (Unterlagen, Verwaltung) dort nicht. Für Claude bleiben sie gesperrt.
 Zu jedem PDF schickt der Bote "blaetter":[{"pdf":n|-1,"rm":base64?}] in der Reihenfolge des Geräts. Die Zentrale zeichnet Striche und Markierungen ein (227 Einheiten je Zoll, x ab Seitenmitte, y von oben); ohne Zeichnung bleibt das PDF bytegleich. Klappt das Einzeichnen nicht, geht die Mail nicht hinaus (422).
 
+### Texte sichern (texte.py, Bote sichern.go)
+POST /texte {"id","name","seiten":[{"id","rm":base64}]} -> {"ok":true,"datei"} | {"ok":true,"leer":true}; 422 unlesbar
+Der Bote schickt alle 20 Minuten jedes Notizbuch unter "Schreiben", dessen Seiten sich geändert haben (daten/texte.json), nichts aus
+gesperrten Ordnern. Die Zentrale schreibt /share/schreiben/<Name>.md; jede frühere Fassung bleibt in .verlauf/<id>/. Nur diese Richtung.
+Mail: Der Bote holt die ersten drei Seiten des Eingangs samt den Texten ihrer Mails in den Vorrat (ohne sie als gelesen zu melden).
+
 ### Tippen (Tippen.qml, Uebung.js, Kursdaten.js, Haende.qml; Belegung.js und Tastatur.qml gemeinsam mit dem Spicker)
 Zehnfingerkurs ohne Netz. Jede Lektion bringt wenige neue Zeichen; Wörter mit schwachen Zeichen kommen öfter. Weiter geht es ab 95 % Genauigkeit.
 Kursdaten.js baut geraet/kurs/bauen.py aus KTouch (deutsch, Markus Frisch, GPL-2.0-or-later) und Pilla (persisch, Amin Moniry, MIT).
@@ -160,3 +170,27 @@ POST /kalender                "ganz": true mit "bis" später als "von" legt eine
 /post/adressen hält 30 Min. vor; eine Mail an sich selbst kommt aus dem Papierkorb in den Eingang zurück.
 
 Seiten: In der Mailliste löscht nur D oder Entf, die Rücktaste nicht mehr. Kalender: Esc oder der Pfeil am Suchtreffer führt in dieselbe Trefferliste zurück.
+
+## Anki und Nachschlagen ohne Netz
+
+Anki (geraet/bote/anki.go): Der Bote holt alle 20 Minuten und nach dem Nachsenden einen Plan für 14 Tage, höchstens 1500 Karten, und legt die
+Kartenseiten einzeln unter daten/anki/karten ab. /vorrat/anki und /vorrat/anki/karten rechnet er daraus und aus den Antworten seit dem Plan:
+Tagesgrenzen, Lernschritte, Geschwister, Zurücknehmen, Tageswechsel. Die Antwort trägt "geraet": true. Was erst in Tagen wiederkommt, rechnet nur die
+Zentrale; bis zum nächsten Plan bleibt die Karte weg. Solange Anki-Antworten warten, gibt es keinen neuen Plan und /z/anki antwortet nach 4 s mit 503.
+GET  /anki/plan               {"bis": Tageswechsel (Unixzeit),"stand","stapel":[wie /anki, dazu "neu_heute","wdh_heute","neu_tag","wdh_tag","frei","lern":[s],"wieder":[s],"vergraben":[neu,wdh,lern]}],
+                              "karten":[{"id","stapel","notiz","art":0 neu|1 lernen|2 wiederholen,"ab","nochmal","rest","f": Fassung,"stufen"?}]}
+GET  /anki/inhalt?ids=1,2     {"karten":{id: Karte ohne "stufen" | null}}, höchstens 60; was in der Zeit nicht zu schaffen war, fehlt
+POST /anki/antwort            kommt sie über 5 Minuten zu spät an, zählt die Frist ab "zeit"
+
+Nachschlagen (geraet/bote/woerter.go): POST /z/wort beantwortet ohne Netz, bei einem Ausfall oder nach 5 s Warten das Wörterbuch auf dem Gerät,
+/home/root/folio/woerter.dat (eigene Datei, nicht in geraet.tgz; fehlt sie, bleibt es bei 503). Deutsch aus dem deutschen Wiktionary, Englisch,
+Französisch, Latein aus FreeDict, Persisch aus Wiktionary. Ohne DWDS, Wikipedia und Claude. Steht das Wort nicht darin: 503.
+Gebaut mit zentrale/werkzeug/taschenwoerterbuch.py, geprüft mit FOLIO_WOERTER=... go test.
+vorschau/ohne_netz.py prüft Zentrale, Bote und Seite zusammen, mit und ohne Netz.
+
+## PDF aus Markdown (satz.py, satz.css, Pdf.qml)
+Getippter Text eines Notizbuchs wird Markdown (rmtext.lies) und mit WeasyPrint gesetzt, ohne KI. Jede Zeile am Gerät ist ein Absatz, Umschalt+Enter bricht im Absatz um.
+Stile: aufsatz (A4, EB Garamond, Überschriften Inter oder Forma, wenn die Schrift da ist), brief (DIN 5008 Form B), normseite (30 Zeilen zu 60 Anschlägen), korrektur (so groß wie das Display, rechts Rand für den Stift). Jeder Stil ist ein Abschnitt in satz.css.
+Markdown: Überschriften, *kursiv*, **fett**, Listen, > Zitat, Tabellen, ---, Fußnoten [^1] mit [^1]: Text. Fußnoten stehen am Seitenfuß; fehlt ein Gegenstück, bleibt der Text stehen und "hinweis" nennt es.
+Kopfangaben in den ersten Zeilen (An, Von, Betreff, Datum, Titel, Untertitel, Autor, Sprache) oder als YAML-Kopf. Absender im Brief: Von, sonst die Option "absender" (Teile durch Komma).
+POST /satz {"name","stil","seiten":[{"id","rm"}]} -> {"pdf":base64,"stil":"Aufsatz","hinweis"}. Bote: POST /satz {"id","stil"} -> {"ok","datei","ordner","name","hinweis"}; das PDF kommt in den Ordner des Textes, der Name trägt Stil und Uhrzeit, ein altes PDF wird nie ersetzt.

@@ -9,9 +9,10 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -92,42 +93,6 @@ func (v *vorrat) hole(p string) ([]byte, time.Time, bool) {
 	return d, i.ModTime(), true
 }
 
-// ohneKarte nimmt eine beantwortete Karte aus dem Vorrat, damit sie ohne Netz nicht doppelt kommt.
-func (v *vorrat) ohneKarte(auftrag []byte) {
-	var a struct {
-		Karte json.RawMessage `json:"karte"`
-	}
-	if json.Unmarshal(auftrag, &a) != nil {
-		return
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	l, _ := filepath.Glob(filepath.Join(v.dir, "anki-karten-*"))
-	for _, f := range l {
-		d, err := os.ReadFile(f)
-		var o map[string]json.RawMessage
-		var karten []json.RawMessage
-		if err != nil || json.Unmarshal(d, &o) != nil || json.Unmarshal(o["karten"], &karten) != nil {
-			continue
-		}
-		rest := make([]json.RawMessage, 0, len(karten))
-		for _, k := range karten {
-			var i struct {
-				ID json.RawMessage `json:"id"`
-			}
-			json.Unmarshal(k, &i)
-			if string(i.ID) != string(a.Karte) {
-				rest = append(rest, k)
-			}
-		}
-		if len(rest) < len(karten) {
-			o["karten"], _ = json.Marshal(rest)
-			j, _ := json.Marshal(o)
-			schreibeSicher(f, j, 0o600)
-		}
-	}
-}
-
 // raeume wirft weg, was drei Wochen niemand gebraucht hat.
 func (v *vorrat) raeume() {
 	l, _ := filepath.Glob(filepath.Join(v.dir, "*"))
@@ -156,28 +121,68 @@ func (b *bote) vorholen() {
 		_, da := hole("kalender?von=" + tag(0) + "&bis=" + tag(6))
 		if da {
 			hole("kalender?von=" + tag(7) + "&bis=" + tag(13))
-			hole("post?seite=1")
+			b.mailsVorholen(hole)
 			if t.Sub(adressen) > 12*time.Hour { // die Zentrale liest dafür tausende Köpfe
 				if d, _ := hole("post/adressen"); d != nil {
 					adressen = t
 				}
 			}
-			if d, _ := hole("anki"); d != nil {
-				var a struct {
-					Stapel []struct {
-						ID json.RawMessage `json:"id"`
-					} `json:"stapel"`
-				}
-				json.Unmarshal(d, &a)
-				for _, s := range a.Stapel {
-					hole("anki/karten?stapel=" + url.QueryEscape(strings.Trim(string(s.ID), `"`)))
-				}
-			}
+			b.dok.texteSichern(b.texte, func(d []byte) bool {
+				k := sha256.Sum256(d) // derselbe Stand noch einmal: dieselbe Kennung
+				s, _, err := b.weiter(context.Background(), "POST", "texte", d, hex.EncodeToString(k[:16]), 60*time.Second)
+				return err == nil && (s == 200 || s == 422) // 422: unlesbar, nicht jede Runde wieder schicken
+			})
 			b.vorrat.raeume()
 			b.schlange.wecke()
 		}
 		time.Sleep(20 * time.Minute)
 	}
+}
+
+// mailsVorholen legt die drei ersten Seiten des Eingangs und die Texte ihrer Mails in den Vorrat, damit sie ohne Netz
+// lesbar sind. Die Zentrale holt mit PEEK: davon gilt keine Mail als gelesen. Was schon da ist, bleibt.
+func (b *bote) mailsVorholen(hole func(string) ([]byte, bool)) {
+	for seite := 1; seite <= 3; seite++ {
+		d, da := hole("post?seite=" + strconv.Itoa(seite))
+		if !da || d == nil {
+			return
+		}
+		var l struct {
+			Mails []struct {
+				ID string `json:"id"`
+			} `json:"mails"`
+			Seiten int `json:"seiten"`
+		}
+		if json.Unmarshal(d, &l) != nil {
+			return
+		}
+		for _, m := range l.Mails {
+			p := "post/mail?id=" + wieDieSeite(m.ID)
+			if _, _, schon := b.vorrat.hole(p); m.ID == "" || schon {
+				continue
+			}
+			if _, da := hole(p); !da {
+				return
+			}
+		}
+		if seite >= l.Seiten {
+			return
+		}
+	}
+}
+
+// wieDieSeite kodiert wie encodeURIComponent, denn unter genau diesem Namen fragt die Mailseite den Vorrat.
+func wieDieSeite(s string) string {
+	const frei = "-_.!~*'()"
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(frei, c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			b.WriteString("%" + strings.ToUpper(hex.EncodeToString([]byte{c})))
+		}
+	}
+	return b.String()
 }
 
 // ---- Warteschlange: Aufträge ohne Netz
@@ -212,6 +217,7 @@ type schlange struct {
 	glocke    chan struct{}
 	unterwegs string // Kennung des Auftrags, den leere() gerade sendet
 	senden    func(context.Context, wartend) (int, []byte, error)
+	geleert   func(bereich string) // ein nachgesendeter Auftrag dieses Bereichs ist durch
 }
 
 func neueSchlange(datei string, senden func(context.Context, wartend) (int, []byte, error)) *schlange {
@@ -241,6 +247,24 @@ func (s *schlange) laenge() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.liste)
+}
+
+// wartetAuf: es wartet noch ein Auftrag dieses Bereichs.
+func (s *schlange) wartetAuf(b string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.liste, func(w wartend) bool { return bereich(w.Pfad) == b })
+}
+
+// wartetBisLeer gibt den wartenden Aufträgen eines Bereichs eine Frist, hinauszugehen, solange es nicht umsonst ist.
+func (s *schlange) wartetBisLeer(b string, frist time.Duration, umsonst func() bool) bool {
+	for ende := time.Now().Add(frist); s.wartetAuf(b); time.Sleep(50 * time.Millisecond) {
+		if umsonst() || time.Now().After(ende) {
+			return false
+		}
+		s.wecke()
+	}
+	return true
 }
 
 func (s *schlange) wecke() {
@@ -311,6 +335,9 @@ func (s *schlange) leere() {
 		s.liste = append(s.liste[:liegen:liegen], s.liste[liegen+1:]...)
 		s.merke()
 		s.mu.Unlock()
+		if s.geleert != nil {
+			s.geleert(bereich(w.Pfad))
+		}
 	}
 }
 
@@ -320,8 +347,8 @@ func bereich(pfad string) string {
 }
 
 // nimmLetzte streicht den jüngsten wartenden Auftrag mit einem dieser Pfade, wenn er nicht gerade unterwegs ist.
-// hat: es wartet überhaupt einer.
-func (s *schlange) nimmLetzte(pfade ...string) (weg, hat bool) {
+// weg ist seine Kennung; hat: es wartet überhaupt einer.
+func (s *schlange) nimmLetzte(pfade ...string) (weg string, hat bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := len(s.liste) - 1; i >= 0; i-- {
@@ -330,14 +357,15 @@ func (s *schlange) nimmLetzte(pfade ...string) (weg, hat bool) {
 				continue
 			}
 			if s.liste[i].Kennung == s.unterwegs {
-				return false, true
+				return "", true
 			}
+			weg = s.liste[i].Kennung
 			s.liste = append(s.liste[:i:i], s.liste[i+1:]...)
 			s.merke()
-			return true, true
+			return weg, true
 		}
 	}
-	return false, false
+	return "", false
 }
 
 // Abgelehnte Aufträge (etwa eine Mailantwort) gehen nicht verloren.
