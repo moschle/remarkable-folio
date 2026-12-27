@@ -33,6 +33,9 @@ def laufe(Fenster, attrappe, warte, meldungen, teil=""):
         gleich("Meldungen von QML", meldungen, [])
         print(f"{ZAHL[0]} Prüfungen, {len(FEHLER)} Fehler")
         return 1 if FEHLER else 0
+    if teil == "chat":
+        chat(Fenster, attrappe, warte, normal, auftraege)
+        return schluss()
     if teil == "nachschlag":
         nachschlagen(Fenster, attrappe, warte, normal, auftraege)
         return schluss()
@@ -338,6 +341,21 @@ def laufe(Fenster, attrappe, warte, meldungen, teil=""):
     gleich("und ist danach erledigt", len(auftraege("/abgelehnt/weg")), 1)
     f.zu()
 
+    attrappe.setze(**normal)
+    f = Fenster("pdf"); p = f.seite(); z = f.v.rootObject(); warte(300)
+    zahl = lambda: len(p.property("treffer").toVariant())
+    gleich("nur Texte", zahl(), len([d for d in attrappe.MIT_PDF if d["art"] == "text"]))
+    f.tasten("Return"); warte(500)
+    gleich("gesetzt", [(a[2]["id"], a[2]["stil"]) for a in auftraege("/satz")], [(attrappe.DOKUMENTE[0]["id"], "aufsatz")])
+    f.tasten("Return"); warte(300); gleich("nicht doppelt", len(auftraege("/satz")), 1)
+    f.tasten("Tab,Return"); warte(500); gleich("anderer Stil", auftraege("/satz")[-1][2]["stil"], "brief")
+    gleich("Hinweis steht da", p.property("satz"), "Fußnote ohne Gegenstück: 3")
+    f.tasten("Down,Return"); warte(500); gleich("Fehler steht da", p.property("satz"), "„" + attrappe.DOKUMENTE[1]["name"] + "“ ist leer.")
+    f.tasten("Backtab"); gleich("zurück zum ersten Stil", p.property("gewaehlt"), "aufsatz")
+    alle = zahl(); f.tasten("text:xyzxyz"); gleich("Tippen sucht", zahl(), 0); f.tasten("Escape"); gleich("Esc leert die Suche", zahl(), alle)
+    zu = z.property("zu"); f.tasten("Escape"); wahr("Esc: schliessen", z.property("zu") > zu)
+    f.zu()
+
     attrappe.setze(**dict(normal, absagen=[]))
     f = Fenster("kalender"); k = f.seite(); warte(300)
     f.tasten("N,text:Zahnarzt,Escape,N"); warte(200); f.tasten("Return"); warte(400)
@@ -380,10 +398,13 @@ def laufe(Fenster, attrappe, warte, meldungen, teil=""):
     n = len(attrappe.ANFRAGEN); attrappe.ZUSTAND["version"] += 1; warte(900)
     wahr("Neues kommt von selbst", any(a.startswith("/z/nachrichten/chat") for a in attrappe.ANFRAGEN[n:]))
     for _ in range(6): f.tasten("PageUp")
-    warte(600); wahr("Älteres nachgeladen", len(x.property("frueher").toVariant()) == 20)
+    warte(600); wahr("Älteres nachgeladen", len(x.property("verlauf").toVariant()) >= 26)
+    wahr("und eine Seite davor gezeigt", x.property("ansicht") == "chat")
     f.tasten("Ctrl+W,Ctrl+W"); f.folio.setProperty("aktiv", False); warte(300); n = len(attrappe.ANFRAGEN); attrappe.ZUSTAND["version"] += 1; warte(1500)
     gleich("Ruhe, wenn nicht aktiv", len(attrappe.ANFRAGEN), n)
     f.zu()
+
+    chat(Fenster, attrappe, warte, normal, auftraege)
 
     print("Ruhe, wenn nicht aktiv")
     for seite in ("kalender", "post", "claude", "anki"):
@@ -452,6 +473,59 @@ def laufe(Fenster, attrappe, warte, meldungen, teil=""):
     return schluss()
 
 
+def chat(Fenster, attrappe, warte, normal, auftraege):
+    print("Nachrichten: nur zeichnen, was sich ändert")
+    attrappe.setze(**normal)
+    f = Fenster("nachrichten"); x = f.seite(); warte(400)
+    from PySide6.QtQuick import QQuickItem
+    def kinder(e):
+        for k in e.childItems():
+            yield k
+            yield from kinder(k)
+    blasen = lambda: [k for k in kinder(x) if k.property("mid") is not None]
+    rolle = lambda: [k for k in kinder(x) if k.property("ersteOben") is not None][0]
+    feld = lambda: f.v.activeFocusItem()
+    f.tasten("Down,Return"); warte(500)
+    gleich("Gruppe: zwölf Nachrichten", len(blasen()), 12)
+    gleich("Namen nur am Anfang einer Folge", [k.property("kopf") for k in blasen()], [True, True, False, False, True, True, False, False, True, True, False, False])
+    gleich("Tage", [k.property("tag") for k in blasen() if k.property("tag")], ["%s., %d. %s" % (("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")[(datetime.date.today() - datetime.timedelta(days=2)).weekday()], (datetime.date.today() - datetime.timedelta(days=2)).day, ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember")[(datetime.date.today() - datetime.timedelta(days=2)).month - 1]) if (datetime.date.today() - datetime.timedelta(days=2)).year == datetime.date.today().year else blasen()[0].property("tag"), "Gestern", "Heute"])
+    r = rolle(); gleich("steht am Ende", (r.property("seite"), r.property("amEnde")), (r.property("seiten") - 1, True))
+    letzte = blasen()[-1]; p = letzte.mapToItem(r, 0, letzte.height())
+    wahr("Neuestes direkt über dem Feld", abs(p.y() - r.height()) < 2)
+    f.tasten("Ctrl+W,Up,Return"); warte(500)
+    for k in blasen(): k.setProperty("marke", 1)
+    n0 = len(blasen()); hoch = r.height()
+    n = len(attrappe.ANFRAGEN); attrappe.ZUSTAND["version"] += 1; warte(900)
+    wahr("Neues anderswo: der Chat fragt nach", any(a.startswith("/z/nachrichten/chat") for a in attrappe.ANFRAGEN[n:]))
+    wahr("und fragt die Liste dahinter nicht", not any(a == "/z/nachrichten" for a in attrappe.ANFRAGEN[n:]))
+    gleich("aber keine Nachricht entsteht neu", [k.property("marke") for k in blasen()], [1] * n0)
+    f.tasten("text:Eine Zeile"); gleich("Tippen lässt den Verlauf stehen", (r.height(), [k.property("marke") for k in blasen()]), (hoch, [1] * n0))
+    f.tasten("Shift+Return,text:zweite"); gleich("auch in der zweiten Zeile", r.height(), hoch)
+    f.tasten("Shift+Return,text:dritte"); wahr("erst die dritte rückt ihn", r.height() < hoch)
+    for _ in range(30): f.tasten("Backspace")
+    eingang = lambda nr, text: {"id": f"$ein{nr}", "zeit": attrappe.tag(datetime.date.today()) + "T09:30", "von": "Narges", "ich": False, "art": "text", "text": text, "rtl": False}
+    attrappe.ZUSTAND["gesendet"].append(eingang(1, "Bist du da?")); attrappe.ZUSTAND["version"] += 1; warte(900)
+    gleich("Eine neue Nachricht: eine neue Zeile, die alten bleiben", [k.property("marke") for k in blasen()], [1] * n0 + [None])
+    gleich("gelesen gemeldet", auftraege("/z/nachrichten/gelesen")[-1][2]["nachricht"], "$ein1")
+    for k in blasen(): k.setProperty("marke", 2)
+    n2 = len(blasen()); s2 = r.property("seiten")
+    for _ in range(s2): f.tasten("PageUp")
+    warte(700); gleich("Älteres kommt davor, das Übrige bleibt", [k.property("marke") for k in blasen()], [None] * 20 + [2] * n2)
+    gleich("gezeigt wird die Seite davor", (r.property("seite"), r.property("amEnde")), (r.property("seiten") - s2 - (1 if s2 == 1 else 0), False))
+    gleich("alles in zeitlicher Folge", [k.property("mid") for k in blasen()], [m["id"] for m in x.property("verlauf").toVariant()])
+    seite = r.property("seite"); n1 = len(blasen())
+    attrappe.ZUSTAND["gesendet"].append(eingang(2, "Hallo?")); attrappe.ZUSTAND["version"] += 1; warte(900)
+    gleich("Zurückgeblättert: Neues wartet, die Seite bleibt", (x.property("neuesUnten"), r.property("seite"), len(blasen())), (True, seite, n1))
+    wahr("und gilt nicht als gelesen", auftraege("/z/nachrichten/gelesen")[-1][2]["nachricht"] == "$ein1")
+    for _ in range(r.property("seiten")): f.tasten("PageDown")
+    warte(300); gleich("Am Ende kommt es", (x.property("neuesUnten"), len(blasen()), r.property("amEnde")), (False, n1 + 1, True))
+    gleich("jetzt gelesen", auftraege("/z/nachrichten/gelesen")[-1][2]["nachricht"], "$ein2")
+    f.tasten("text:Antwort,Return"); warte(700)
+    gleich("Gesendetes steht einmal da", [k.property("m").toVariant()["text"] for k in blasen()][-2:], ["Hallo?", "Antwort"])
+    attrappe.ZUSTAND["version"] += 1; warte(900); gleich("und bleibt einmal", [k.property("m").toVariant()["text"] for k in blasen()][-2:], ["Hallo?", "Antwort"])
+    f.zu()
+
+
 def tippen(Fenster, attrappe, warte, normal, auftraege):
     import json, os, re
     from PySide6.QtCore import QMetaObject, Q_ARG, Qt, QObject
@@ -478,7 +552,16 @@ def tippen(Fenster, attrappe, warte, normal, auftraege):
         f.taste("text:ü"); gleich("noch einmal falsch zählt einmal", t.property("fehler"), 1)
         f.taste("text:" + erst); gleich("richtig rückt vor", (t.property("pos"), t.property("falsch")), (1, False))
         f.tasten("Return,Backspace"); gleich("Enter und Rücktaste ohne Wirkung", (t.property("pos"), t.property("fehler")), (1, 1))
-        f.tasten("Tab"); gleich("Tab: Lektionen", t.property("ansicht"), "lektionen")
+        # Die Zeichenart wechselt in Tipppausen nicht, sonst zeichnete das Display die Fläche jedes Mal neu
+        art = f.folio.findChild(QObject, "schnell"); wechsel = []; art.anChanged.connect(lambda: wechsel.append(1))
+        warte(1900); f.taste("text:" + t.property("soll")); gleich("Zeichenart bleibt in der Pause", (art.property("an"), wechsel), (True, []))
+        t.setProperty("pos", 1)
+        # Die Uhr wartet auf eine Pause
+        uhr = f.v.rootObject().findChild(QObject, "uhr"); takt = uhr.findChild(QObject, "takt")
+        wahr("Taste gemerkt", f.v.rootObject().property("folioTaste") > 0)
+        uhr.setProperty("text", "x"); takt.setProperty("interval", 50); warte(200); gleich("Uhr wartet beim Tippen", uhr.property("text"), "x")
+        f.v.rootObject().setProperty("folioTaste", 1.0); takt.setProperty("interval", 50); warte(200); wahr("Uhr geht nach der Pause", ":" in uhr.property("text"))
+        f.tasten("Tab"); gleich("Tab: Lektionen", t.property("ansicht"), "lektionen"); gleich("Zeichenart aus", art.property("an"), False)
         f.tasten("Tab"); gleich("Tab: zurück an dieselbe Stelle", (t.property("ansicht"), t.property("pos")), ("ueben", 1))
         n = 0
         while t.property("ansicht") == "ueben" and n < 600:

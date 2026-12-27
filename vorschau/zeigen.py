@@ -170,6 +170,8 @@ ZUSTAENDE = [
     ("finger_nachrichten", "nachrichten", {"finger": 500}, "Return"),
     ("finger_post_neu", "post", {"finger": 500}, "N"),
     ("finger_kalender_neu", "kalender", {"finger": 500}, "n"),
+    ("pdf", "pdf", {}, "Return,Down"),
+    ("pdf_hinweis", "pdf", {}, "Tab,Return"),
     ("finger_fachtexte", "fachtexte", {"finger": 0}, ""),
     ("finger_lexikon", "lexikon", {"finger": 500}, ""),
     ("nachrichten_leer", "nachrichten", {"fall": "leer"}, ""),

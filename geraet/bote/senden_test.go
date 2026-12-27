@@ -117,3 +117,57 @@ func TestMailSenden(t *testing.T) {
 		t.Fatal("Absage bleibt stehen")
 	}
 }
+
+func TestSatz(t *testing.T) {
+	const text, blatt1, ordner = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-000000000004"
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, text), 0o700)
+	for n, i := range map[string]string{
+		ordner + ".metadata":        `{"visibleName":"Schreiben","type":"CollectionType","parent":""}`,
+		text + ".metadata":          `{"visibleName":"` + strings.Repeat("ü", 90) + `","type":"DocumentType","parent":"` + ordner + `"}`,
+		text + ".content":           `{"fileType":"notebook","cPages":{"pages":[{"id":"` + blatt1 + `"}]}}`,
+		text + "/" + blatt1 + ".rm": "seite",
+	} {
+		os.WriteFile(filepath.Join(dir, n), []byte(i), 0o600)
+	}
+	var kam struct {
+		Name, Stil string
+		Seiten     []seite
+	}
+	status := 200
+	z := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&kam)
+		w.WriteHeader(status)
+		w.Write([]byte(`{"pdf":"JVBERi0x","stil":"Aufsatz","hinweis":"h","fehler":"nein"}`))
+	}))
+	b := &bote{netz: z.Client(), dok: &dokumente{dir: dir}, eingang: filepath.Join(dir, "ein")}
+	b.e.Zentrale = z.URL
+	ruf := func(id string) (int, map[string]any) {
+		w := httptest.NewRecorder()
+		b.satz(w, httptest.NewRequest("POST", "/satz", strings.NewReader(`{"id":"`+id+`","stil":"aufsatz"}`)))
+		var o map[string]any
+		json.Unmarshal(w.Body.Bytes(), &o)
+		return w.Code, o
+	}
+	s, o := ruf(text)
+	if s != 200 || o["ordner"] != ordner || o["hinweis"] != "h" || !strings.Contains(o["name"].(string), ", Aufsatz ") {
+		t.Fatal(s, o)
+	}
+	if d, _ := os.ReadFile(o["datei"].(string)); string(d) != "%PDF-1" || filepath.Ext(o["datei"].(string)) != ".pdf" {
+		t.Fatal(string(d))
+	}
+	if kam.Stil != "aufsatz" || len(kam.Seiten) != 1 || string(kam.Seiten[0].RM) != "seite" {
+		t.Fatal(kam)
+	}
+	if s, _ := ruf(ordner); s != 409 {
+		t.Fatal(s)
+	}
+	status = 422
+	if s, o := ruf(text); s != 422 || o["fehler"] != "nein" {
+		t.Fatal(s, o)
+	}
+	z.Close()
+	if s, _ := ruf(text); s != 503 {
+		t.Fatal(s)
+	}
+}

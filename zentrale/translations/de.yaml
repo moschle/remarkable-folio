@@ -33,6 +33,9 @@ configuration:
   smime_passwort:
     name: Passwort der Signatur
     description: Passwort der .p12-Datei. Damit gehen Antworten aus dem passenden Konto mit S/MIME-Signatur hinaus. Leer heißt ohne Signatur.
+  absender:
+    name: Absender im Briefkopf
+    description: Name, Straße, Ort, durch Komma getrennt. Steht über Briefen, die das reMarkable als PDF setzt.
   claude_schluessel:
     name: Claude-Schlüssel
     description: API-Schlüssel von Anthropic. Leer lässt den Bereich aus.
@@ -52,5 +55,12 @@ configuration:
     name: AnkiWeb-Benutzer
   anki_passwort:
     name: AnkiWeb-Passwort
+  kalender_caldav_adresse:
+    name: Kalenderserver, Adresse
+    description: CalDAV-Adresse, unter der die Kalender liegen (https://…/). Damit lassen sich Termine ändern und löschen. Leer lässt es aus.
+  kalender_caldav_name:
+    name: Kalenderserver, Benutzername
+  kalender_caldav_passwort:
+    name: Kalenderserver, Passwort
 network:
   8788/tcp: Zugang für den Boten auf dem reMarkable

@@ -25,11 +25,13 @@ einem reMarkable 2 mit Software **3.29.0.153**, und außer mir hat es noch niema
 
 **Kalender**
 - Woche und Monat aus Home Assistant, Suche
-- Termine eintragen; ändern und löschen geht nicht
+- Termine eintragen
+- ändern und löschen über CalDAV, wenn der Kalenderserver in den Optionen steht; Serientermine bleiben unberührt
 
 **Anki**
 - Stapel auf dem Gerät lernen, Abgleich mit AnkiWeb
 - Karten mit Bildern, Formeln und Tabellen; zurückstellen und aussetzen
+- lernt ohne Netz weiter, mit Vorrat für 14 Tage und höchstens 1500 Karten
 - kein Ton, dort steht ♪
 
 **Claude**
@@ -40,6 +42,7 @@ einem reMarkable 2 mit Software **3.29.0.153**, und außer mir hat es noch niema
 **Lesen und nachschlagen**
 - langer Druck auf ein Wort in PDF oder E-Book öffnet das Wörterbuch: Englisch, Französisch und Latein nach Deutsch, Persisch
   nach Englisch, deutsche Worterklärungen; in Scans ohne erkannten Text geht es nicht
+- auf Wunsch mit Wörterbuch auf dem Gerät, dann geht das Nachschlagen auch ohne Netz
 - das Wort als Anki-Karte ablegen
 - Suche in freien Fachlexika, mit Quellenangabe zum Zitieren
 - Links in PDFs reagieren auch auf Tipps knapp daneben, die Seitenübersicht zeigt auf Wunsch nur Seiten mit Notizen
@@ -47,15 +50,18 @@ einem reMarkable 2 mit Software **3.29.0.153**, und außer mir hat es noch niema
 
 **Schreiben**
 - Markdown-Dateien aus einem Obsidian-Ordner und Notizbücher auf dem Gerät in beide Richtungen abgleichen (nur Mac)
+- getippten Text als PDF setzen, mit Markdown und vier festen Stilen: Aufsatz, Brief, Normseite, Korrektur
+- Notizbücher im Ordner „Schreiben“ alle 20 Minuten als Markdown auf den Heimserver sichern, frühere Fassungen bleiben
 - Persisch tippen mit eingeblendeter Tastatur, oder Umschrift durch Claude in persische Schrift wandeln
 - Zehnfingerkurs für die deutsche und die persische Belegung, ohne Netz
 
 **Außerdem**
+- eine kleine Uhr in der Kopfzeile
 - Telegram und andere Chats über einen eigenen [Matrix-Gateway](https://github.com/moschle/kuckuck/tree/main/server/mp02-gateway); ohne ihn bleibt der Eintrag leer
 - Anmeldung in öffentlichen WLANs, etwa in Bibliotheken und bei der Bahn, sofern die Seite ohne JavaScript geht
 - Liste der PDFs auf dem Heimserver, geladen wird bei Bedarf
 
-Ohne Netz zeigen die Seiten den letzten Stand. Antworten und gelernte Karten warten in einer Schlange.
+Ohne Netz zeigen die Seiten den letzten Stand, auch die Texte der neuesten Mails. Antworten und gelernte Karten warten in einer Schlange.
 
 ## Voraussetzungen
 
@@ -76,6 +82,10 @@ Die Skripte für Gerät und Mac sind an einem Versuchsaufbau durchgelaufen, auch
    `./aufspielen.sh autostart`.
 4. Für die Texte am Mac: `mac/einrichten.sh`.
 5. Auf Wunsch signierte Antworten: `python3 mac/signatur.py zertifikat.p12`, dann ihr Passwort in den Optionen der App eintragen.
+6. Auf Wunsch das Wörterbuch für unterwegs: den Auszug des deutschen Wiktionary von
+   [kaikki.org](https://kaikki.org/dictionary/downloads/de/) laden, `zentrale/fremdwoerter.db` wie im `zentrale/Dockerfile` bauen,
+   `simplemma` installieren und `python3 zentrale/werkzeug/taschenwoerterbuch.py de-extract.jsonl.gz woerter.dat` starten.
+   Die Datei kommt nach `/home/root/folio/woerter.dat`. Ohne sie braucht das Nachschlagen Netz.
 
 **Zurück zum Original:** auf dem Gerät `/home/root/folio/ausbauen.sh`. Bleibt die Oberfläche nach dem Start nicht stabil,
 geht folio von selbst zurück und schaltet seinen Autostart ab.

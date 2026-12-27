@@ -250,7 +250,7 @@ FocusScope {
                             Component.onCompleted: text = zeile.modelData.wert || ""
                             onTextEdited: { wl.werte[zeile.modelData.id] = text; art.tippt() }
                             onActiveFocusChanged: if (activeFocus) wl.stelle = zeile.index
-                            Zeichenart { id: art; anchors.fill: parent }
+                            Zeichenart { id: art; anchors.fill: parent; ziel: parent }
                             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: parent.activeFocus ? 4 : 2; color: "black" }
                             Keys.onPressed: function(ev) {
                                 const k = stil.taste(ev)

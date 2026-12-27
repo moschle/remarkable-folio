@@ -63,6 +63,22 @@ def nachrichten(p, q):
     def m(nr, uhr, von, text, r=True, **mehr): return {"id": f"${nr}", "zeit": f"{heute}T{uhr}", "von": von, "ich": not von, "art": "text", "text": text, "rtl": r} | mehr
     if q.get("vor"):
         return {"vor": "", "nachrichten": [m(f"alt{i}", "07:10", "Narges" if i % 3 else "", f"Ältere Nachricht {i}", False) for i in range(20)]}
+    if q.get("id") == ["!b:k"]:      # Gruppe über drei Tage, mehrere Seiten
+        g = lambda n: tag(datetime.date.today() - datetime.timedelta(days=n))
+        def k(nr, t, uhr, von, text, r=False, **mehr): return {"id": f"$g{nr}", "zeit": f"{t}T{uhr}", "von": von, "ich": not von, "art": "text", "text": text, "rtl": r} | mehr
+        return {"vor": "", "nachrichten": [
+            k(1, g(2), "19:02", "Parisa", "کسی فردا شب می‌آید کتابخانه؟ می‌خواهم غزل تازه‌ام را بخوانم.", True),
+            k(2, g(2), "19:05", "Jonas Richter", "Ich komme, aber erst gegen acht."),
+            k(3, g(2), "19:06", "Jonas Richter", "Bringe den Band von Lahuti mit."),
+            k(4, g(2), "19:30", "", "Bin dabei."),
+            k(5, g(1), "10:14", "Farhod", "Дар бораи вазн: мисраи дуюм як ҳиҷо кам дорад, ба фикрам. Агар «ҳанӯз»-ро пеш оред, дуруст мешавад ва оҳанг ҳам нарм мемонад."),
+            k(6, g(1), "10:20", "Parisa", "راست می‌گویی، درستش می‌کنم.", True),
+            k(7, g(1), "10:21", "Parisa", "این هم عکس دست‌نویس.", True, art="bild"),
+            k(8, g(1), "11:48", "", "Sieht gut aus. Kannst du mir die Fassung von gestern noch einmal schicken? Ich finde sie in meinen Notizen nicht mehr, und ich würde die beiden gern nebeneinander legen."),
+            k(9, heute, "08:15", "Jonas Richter", "", art="sprache", dauer="1:04"),
+            k(10, heute, "08:31", "Parisa", "فایل را فرستادم.", True),
+            k(11, heute, "08:31", "Parisa", "متن.pdf", art="datei"),
+            k(12, heute, "08:40", "", "Danke!")]}
     return {"vor": "t1", "nachrichten": [
         m(1, "08:40", "Narges", "سلام عزیزم، خوبی؟ دیروز خیلی منتظرت بودم ولی نیومدی."), m(2, "08:52", "", "سلام! ببخشید، گرفتار بودم."),
         m(3, "08:53", "", "Kommst du am Freitag mit dem Zug um 18:42?", False), m(4, "09:01", "Narges", "", False, art="sprache", dauer="0:12"),
@@ -131,6 +147,7 @@ def kalender(von, bis):
         t.append({"titel": "", "kalender": "Unbekannt", "von": f"{T(6)}T08:00", "bis": f"{T(6)}T08:30", "ganz": False})
         fehler = ["Müll"]
     t += ZUSTAND["termine"]
+    t = [x for x in t if (x["titel"], x["von"], x["kalender"]) not in ZUSTAND.get("weg", [])]   # am Folio gelöscht oder geändert
     t = [x for x in t if x["von"][:10] <= bis and x["bis"][:10] >= von]
     t.sort(key=lambda x: (not x["ganz"], x["von"]))
     return {"stand": "2026-12-22T16:31", "termine": t, "fehler": fehler, "kalender": namen}
@@ -427,6 +444,19 @@ class Bote(BaseHTTPRequestHandler):
         if p == "/wlan/tat":
             if d.get("werte", {}).get("3") == "falsch": return self.aus(502, {"fehler": "Die Anmeldeseite antwortet nicht."})
             return self.aus(*wlan("fertig" if d.get("id") == 0 else "normal"))
+        if p in ("/z/kalender/loeschen", "/z/kalender/aendern"):
+            a = d.get("alt") or d
+            v = datetime.date.fromisoformat(str(a.get("von", ""))[:10] or "2026-01-01")
+            mo = v - datetime.timedelta(days=v.weekday())
+            da = [t for t in kalender(tag(mo), tag(mo + datetime.timedelta(days=6)))["termine"]
+                  if t["titel"] == a.get("titel") and t["von"] == a.get("von") and t["kalender"] == a.get("kalender")]
+            if "Serie" in a.get("titel", ""): return self.aus(422, {"fehler": "Serientermine lassen sich hier nicht ändern oder löschen."})
+            if len(da) != 1: return self.aus(404, {"fehler": "Der Termin ist am Kalenderserver nicht zu finden."})
+            ZUSTAND.setdefault("weg", []).append((da[0]["titel"], da[0]["von"], da[0]["kalender"]))
+            if "neu" in d:
+                n = d["neu"]
+                ZUSTAND["termine"].append({"titel": n["titel"], "ort": n.get("ort", ""), "notiz": n.get("notiz", ""), "kalender": a["kalender"], "von": n["von"], "bis": n["bis"], "ganz": bool(n.get("ganz"))})
+            return self.aus(200, {"ok": True})
         if p == "/z/kalender":
             if d.get("kalender") == "Verein": return self.aus(403, {"fehler": "In diesen Kalender darf nicht geschrieben werden"})
             ZUSTAND["termine"].append({"titel": d.get("titel", ""), "ort": "", "notiz": "", "kalender": d.get("kalender", ""), "von": d["von"], "bis": d["bis"], "ganz": bool(d.get("ganz"))})
@@ -451,6 +481,10 @@ class Bote(BaseHTTPRequestHandler):
         if p == "/z/anki/abgleich":
             if LAGE["fall"] == "voll": return self.aus(409, {"fehler": "Voller Abgleich nötig, bitte am Rechner"})
             return self.aus(200, {"ok": True, "stand": "2026-12-22T16:40"})
+        if p == "/satz":
+            time.sleep(0.2)
+            if d.get("id") == DOKUMENTE[1]["id"]: return self.aus(409, {"fehler": "„" + DOKUMENTE[1]["name"] + "“ ist leer."})
+            return self.aus(200, {"ok": True, "datei": "/tmp/x.pdf", "ordner": "o", "name": "x", "hinweis": "Fußnote ohne Gegenstück: 3" if d.get("stil") == "brief" else ""})
         if p == "/fachtexte/laden":
             if d.get("id") == "t2": return self.aus(404, {"fehler": "Diesen Text gibt es nicht mehr."})
             return self.aus(200, {"ok": True, "datei": "/tmp/x.pdf", "ordner": "o", "name": d.get("titel")})

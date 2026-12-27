@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -32,3 +33,56 @@ func (b *bote) wortClaude(w http.ResponseWriter, r *http.Request) {
 	}
 	roh(w, s, a)
 }
+
+// wort schlägt nach: bei der Zentrale, ohne Netz oder wenn sie auf sich warten lässt im Wörterbuch auf dem Gerät.
+func (b *bote) wort(w http.ResponseWriter, r *http.Request, d []byte) {
+	var q struct {
+		Wort   string `json:"wort"`
+		Umfeld string `json:"umfeld"`
+	}
+	json.Unmarshal(d, &q)
+	hier := make(chan *wortfund, 1)
+	go func() { hier <- b.woerter.schlage(q.Wort, q.Umfeld) }()
+	if b.weg != nil && (b.weg.ebenZu() || !b.weg.imNetz()) {
+		if f := <-hier; f != nil {
+			antwort(w, 200, f)
+		} else {
+			ohneNetz(w)
+		}
+		return
+	}
+	type erg struct {
+		s   int
+		a   []byte
+		err error
+	}
+	dort := make(chan erg, 1)
+	ctx, k := context.WithoutCancel(r.Context()), kennung(r)
+	go func() {
+		s, a, err := b.weiter(ctx, "POST", "wort", d, k, 20*time.Second)
+		dort <- erg{s, a, err}
+	}()
+	geduld := time.After(wortGeduld)
+	for {
+		select {
+		case e := <-dort:
+			if e.err == nil && !voruebergehend(e.s, e.a) {
+				roh(w, e.s, e.a)
+			} else if f := <-hier; f != nil {
+				antwort(w, 200, f)
+			} else {
+				ohneNetz(w)
+			}
+			return
+		case <-geduld:
+			if f := <-hier; f != nil {
+				antwort(w, 200, f)
+				return
+			}
+			hier <- nil
+			geduld = nil
+		}
+	}
+}
+
+var wortGeduld = 5 * time.Second

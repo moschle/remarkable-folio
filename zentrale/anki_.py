@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import html
 import json
 import logging
@@ -35,6 +36,7 @@ ARCHIV = {"archiv", "archive"}  # so benannte Stapel samt allem darunter bleiben
 ZIEL_FA = "Persisch", ("Einfach (beide Richtungen)", "Einfach (und die umgekehrte Richtung)", "Basic (and reversed card)", "Einfach", "Basic")
 ZIEL = "Nachgeschlagen", ("Einfach", "Basic")
 ZEICHENZEIT = 9  # Sekunden, die eine Abfrage höchstens mit Zeichnen verbringt; der Rest kommt beim nächsten Holen
+TAGE, HOECHSTENS = 14, 1500  # Vorrat für das Gerät ohne Netz: Tage im Voraus und Karten insgesamt
 MENGE = 3_000_000  # Zeichen an Bildern je Abfrage
 GROSS = 40  # so kurze erste Zeilen gelten als Hauptwort
 
@@ -267,11 +269,89 @@ class Anki:
             except Exception as e:
                 log.warning("Karte %s nicht darstellbar: %s", k.card.id, type(e).__name__)
                 continue
-            stufen = [re.sub("[\u2068\u2069]", "", s).replace("\xa0", " ")
-                      for s in col.sched.describe_next_states(k.states)]
+            stufen = self.stufen(k.states)
             menge += sum(len(z.get("bild", "")) for z in frage + antwort)
             karten.append({"id": k.card.id, "frage": frage, "antwort": antwort, "stufen": stufen} | ({"statt": True} if statt else {}))
         return {"stapel": stapel, "karten": karten, "rest": q.new_count + q.learning_count + q.review_count}
+
+    def fassung(self, notiz, typ, nr, felder):
+        """Ändert sich, sobald die Karte anders aussähe; auch wenn ein fehlendes Bild nachkommt."""
+        medien = Path(self.col.media.dir())
+        da = "".join(str(int((medien / html.unescape(b)).is_file())) for b in re.findall(r"<img[^>]*\bsrc=[\"']?([^\"'>]+)", felder))
+        return hashlib.sha256(f"{bilder.FASSUNG}{notiz}/{typ}/{nr}/{da}".encode()).hexdigest()[:12]
+
+    def plan(self):
+        """Was das Gerät braucht, um ohne Netz weiterzulernen: Stapel mit ihren Grenzen und die Karten der nächsten Tage.
+        Die Karten selbst holt es mit inhalt(), nur wenn sich ihre Fassung geändert hat."""
+        col = self.oeffnen()
+        self.planer()
+        liste = self.stapel()["stapel"]
+        heute, bis = col.sched.today, col.sched.day_cutoff
+        typen = {m["id"]: m["mod"] for m in col.models.all()}
+        stapel, karten = [], []
+        for s in liste:
+            d = col.decks.get(DeckId(s["id"]))
+            s |= {"neu_heute": s["neu"], "wdh_heute": s["wiederholen"], "neu_tag": 9999, "wdh_tag": 9999, "frei": True,
+                  "lern": [], "wieder": [], "vergraben": [False] * 3}
+            if not d["dyn"]:
+                k = col.decks.config_dict_for_deck_id(DeckId(s["id"]))
+                eigen = lambda n, sonst, d=d: sonst if d.get(n) is None else d[n]
+                s |= {"neu_tag": eigen("newLimit", k["new"]["perDay"]), "wdh_tag": eigen("reviewLimit", k["rev"]["perDay"]),
+                      "lern": [round(x * 60) for x in k["new"]["delays"]], "wieder": [round(x * 60) for x in k["lapse"]["delays"]],
+                      "vergraben": [bool(k["new"].get("bury")), bool(k["rev"].get("bury")), bool(k.get("buryInterdayLearning"))]}
+                s["frei"] = bool(col.get_config("newCardsIgnoreReviewLimit", False))
+            stapel.append(s)
+            feld = "select c.id, c.nid, c.ord, c.type, c.queue, c.due, c.left, n.mod, n.mid, n.flds from cards c join notes n on n.id = c.nid where c.did = ? "
+            neue = col.db.all(feld + "and c.type = 0 and c.queue in (0, -2, -3) order by c.due, c.id limit ?",
+                              s["id"], max(0, s["neu_heute"]) + min(s["neu_tag"], HOECHSTENS) * TAGE)
+            andere = col.db.all(feld + "and c.type != 0 and c.queue != -1 and (c.queue = 1 or c.due <= ?) order by c.due, c.id limit ?",
+                                s["id"], heute + TAGE, HOECHSTENS)
+            for kennung, notiz, nr, typ, reihe, due, left, mod, mid, flds in andere + neue:
+                if reihe == 1:
+                    ab = due
+                else:
+                    ab = 0 if typ == 0 or due <= heute else bis + (due - heute - 1) * 86400
+                    if reihe < 0:
+                        ab = max(ab, bis)
+                karten.append({"id": kennung, "stapel": s["id"], "notiz": notiz, "art": 0 if typ == 0 else 2 if typ == 2 else 1, "ab": ab,
+                               "nochmal": typ in (2, 3), "rest": left % 1000, "f": self.fassung(mod, typen.get(mid), nr, flds)})
+        if len(karten) > HOECHSTENS:  # zuerst kommt, was zuerst dran ist; neue Karten zählen nach ihrem Tag
+            platz, n = {}, {s["id"]: s for s in stapel}
+            for k in karten:
+                tag = max(0, (k["ab"] - bis) // 86400 + 1)
+                if k["art"] == 0:
+                    s = n[k["stapel"]]
+                    i = s["_n"] = s.get("_n", 0) + 1
+                    tag = max(tag, 0 if i <= s["neu_heute"] else 1 + (i - s["neu_heute"] - 1) // max(1, s["neu_tag"]))
+                platz[k["id"]] = tag
+            behalten = {k["id"] for k in sorted(karten, key=lambda k: platz[k["id"]])[:HOECHSTENS]}
+            karten = [k for k in karten if k["id"] in behalten]
+            for s in stapel:
+                s.pop("_n", None)
+        jetzt = time.time()
+        for k in karten:
+            if k["ab"] <= jetzt + 1200:
+                k["stufen"] = self.stufen(col._backend.get_scheduling_states(k["id"]))
+        return {"bis": bis, "stand": self.stand(), "stapel": stapel, "karten": karten}
+
+    def stufen(self, stand):
+        return [re.sub("[\u2068\u2069]", "", s).replace("\xa0", " ") for s in self.col.sched.describe_next_states(stand)]
+
+    def inhalt(self, kennungen):
+        """-> {id: Karte | None}; None heißt nicht darstellbar. Was fehlt, war in der Zeit nicht zu schaffen."""
+        col, aus, bis, menge = self.oeffnen(), {}, time.monotonic() + ZEICHENZEIT / 3, 0
+        for i in kennungen:
+            if aus and (time.monotonic() > bis or menge > MENGE):
+                break
+            try:
+                frage, antwort, statt = seiten(col.get_card(i), col, self.ordner / "bilder")
+            except Exception as e:
+                log.warning("Karte %s nicht darstellbar: %s", i, type(e).__name__)
+                aus[i] = None
+                continue
+            menge += sum(len(z.get("bild", "")) for z in frage + antwort)
+            aus[i] = {"id": i, "frage": frage, "antwort": antwort} | ({"statt": True} if statt else {})
+        return aus
 
     def planer(self):
         if not self.col.v3_scheduler():
@@ -292,6 +372,9 @@ class Anki:
             karte = col.get_card(kennung)
         except NotFoundError:
             return False
+        if karte.queue in (-2, -3):  # gestern vergraben: der Tageswechsel gilt erst, wenn Anki die Stapel ansieht
+            col.sched.deck_due_tree()
+            karte = col.get_card(kennung)
         letzte = col.db.scalar("select max(id) from revlog where cid = ?", kennung) or 0
         if letzte >= zeit or not self.faellig(karte):
             return False
@@ -303,7 +386,22 @@ class Anki:
         a = col.sched.build_answer(card=karte, states=col._backend.get_scheduling_states(kennung), rating=note - 1)
         a.answered_at_millis = zeit
         col.sched.answer_card(a)
+        self.nachdatieren(kennung, zeit)
         return True
+
+    def nachdatieren(self, kennung, zeit):
+        """Ohne Netz gegeben und erst jetzt angekommen: Anki rechnet ab jetzt, die Frist läuft aber seit der Antwort."""
+        spaet = time.time() - zeit / 1000
+        if spaet < 300:
+            return
+        karte = self.col.get_card(kennung)
+        if karte.queue == 1:
+            karte.due -= int(spaet)
+        elif karte.queue in (2, 3) and (tage := (self.col.sched.day_cutoff * 1000 - zeit) // 86_400_000):
+            karte.due -= tage
+        else:
+            return
+        self.col.update_card(karte, skip_undo_entry=True)
 
     def weglegen(self, kennung: int, aussetzen: bool):
         """Aussetzen, bis man es in Anki aufhebt, oder bis morgen zurückstellen."""
@@ -448,6 +546,13 @@ def einrichten(app, optionen, daten: Path):
     async def karten(request):
         return web.json_response(await tu(anki.karten, ganze_zahl(request.query.get("stapel"), "Der Stapel fehlt.")))
 
+    async def plan(_):
+        return web.json_response(await tu(anki.plan))
+
+    async def inhalt(request):
+        ids = [ganze_zahl(i, "Die Karte fehlt.") for i in request.query.get("ids", "").split(",")[:60]]
+        return web.json_response({"karten": await tu(anki.inhalt, ids)})
+
     async def antwort(request):
         d = await request.json()
         if not isinstance(d, dict):
@@ -521,6 +626,8 @@ def einrichten(app, optionen, daten: Path):
     app.on_cleanup.append(ende)
     app.router.add_get("/anki", stapel)
     app.router.add_get("/anki/karten", karten)
+    app.router.add_get("/anki/plan", plan)
+    app.router.add_get("/anki/inhalt", inhalt)
     app.router.add_post("/anki/klappen", klappen)
     app.router.add_post("/anki/antwort", antwort)
     app.router.add_post("/anki/weglegen", weglegen)

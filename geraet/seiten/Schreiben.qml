@@ -139,7 +139,7 @@ FocusScope {
             width: parent.width - x
             height: parent.height
             clip: true
-            Zeichenart { id: schnell; anchors.fill: parent }
+            Zeichenart { id: schnell; anchors.fill: parent; ziel: ein }
             TextInput {
                 id: ein
                 anchors.fill: parent
@@ -281,7 +281,7 @@ FocusScope {
         readonly property int zh: Math.max(30, Math.round(feld.cursorRectangle.height))
         height: Math.max(1, Math.floor((parent.height - y - (spicker.visible ? spicker.height + 48 : stil.fuss)) / zh)) * zh
         clip: true
-        Zeichenart { id: art; anchors.fill: parent }
+        Zeichenart { id: art; anchors.fill: parent; ziel: feld }
         MouseArea { anchors.fill: parent; onClicked: feld.forceActiveFocus() }
         TextEdit {
             id: feld

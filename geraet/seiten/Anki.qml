@@ -36,6 +36,7 @@ FocusScope {
     property bool offen: false
     property string kartenLage: ""
     property string kartenSatz: ""
+    property bool vomGeraet: false        // die Karten kommen aus dem Vorrat des Boten: ist er leer, ist für heute alles gelernt
     property bool zurueckMoeglich: false
     readonly property var karte: karten[nr] || null
 
@@ -103,11 +104,16 @@ FocusScope {
             if (nr > 0 && nr < karten.length) return      // mitten im Vorrat nichts austauschen
             if (offen) return
             let k = o.karten || []
-            const nun = Date.now()
+            vomGeraet = !!o.geraet
+            const nun = Date.now(), vorn = karte
             // Bestätigte Antworten stehen nicht mehr in erledigt; was noch wartet, bleibt zehn Minuten draußen
-            k = k.filter(function(c) { return !erledigt[c.id] || (live && nun - erledigt[c.id] > 600000) })
+            // Der Vorrat des Boten kennt jede Antwort schon, auch Lernkarten, die gleich noch einmal kommen
+            if (!o.geraet) k = k.filter(function(c) { return !erledigt[c.id] || (live && nun - erledigt[c.id] > 600000) })
+            // Die Karte, die schon dasteht, bleibt stehen, auch wenn die Zentrale anders reiht
+            const i = vorn ? k.findIndex(function(c) { return c.id === vorn.id }) : -1
+            if (i > 0) k.unshift(k.splice(i, 1)[0])
             karten = k
-            rest = o.rest === undefined || !live ? k.length : Math.max(o.rest, k.length)
+            rest = Math.max(o.rest || 0, k.length)
             nr = 0
         }
         const schluss = function(l, s) {
@@ -117,8 +123,11 @@ FocusScope {
         }
         const pfad = "anki/karten?stapel=" + encodeURIComponent(id)
         if (nurLive) netz.hole("/z/" + pfad, function(s, o) {
-            if (s === 200 && o) { ziel(o, true); schluss("", "") }
-            else schluss(s === 0 || s === 503 ? "netz" : "fehler", o && o.fehler ? o.fehler : "")
+            if (s === 200 && o) { ziel(o, true); schluss("", ""); return }
+            netz.hole("/vorrat/" + pfad, function(t, v) {
+                if (t === 200 && v) ziel(v, false)
+                schluss(s === 0 || s === 503 ? "netz" : "fehler", o && o.fehler ? o.fehler : "")
+            }, 5000)
         })
         else netz.lade(pfad, "", function(o, b, live) { ziel(o, live) }, schluss)
     }
@@ -194,7 +203,7 @@ FocusScope {
         }, 180000)
     }
     function zu() {
-        if (ansicht === "karte") { ansicht = "stapel"; lade() }
+        if (ansicht === "karte") { ansicht = "stapel"; bild = ""; lade() }        // die Zahlen sofort aus dem Vorrat
         else schliessen()
     }
 
@@ -393,7 +402,7 @@ FocusScope {
                 Zustand {
                     stil: anki.stil
                     anchors.fill: parent
-                    lage: kv.k ? "" : anki.kartenLage === "" ? "leer" : anki.kartenLage === "laden" ? "" : anki.kartenLage
+                    lage: kv.k ? "" : anki.kartenLage === "" || anki.kartenLage === "netz" && anki.vomGeraet ? "leer" : anki.kartenLage === "laden" ? "" : anki.kartenLage
                     satz: anki.kartenLage === "einrichten" ? anki.kartenSatz : ""
                 }
                 MouseArea { anchors.fill: parent; onClicked: {
